@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- فقاعة خلفية (الصينية) -->
+    <path
+        android:fillColor="#FF26A69A"
+        android:pathData="M30,30h34a6,6 0,0 1,6 6v20a6,6 0,0 1,-6 6h-20l-9,9v-9h-5a6,6 0,0 1,-6 -6v-20a6,6 0,0 1,6 -6z" />
+    <!-- فقاعة أمامية (العربية) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M50,46h26a6,6 0,0 1,6 6v16a6,6 0,0 1,-6 6h-2v9l-9,-9h-15a6,6 0,0 1,-6 -6v-16a6,6 0,0 1,6 -6z" />
+    <path
+        android:fillColor="#FF26A69A"
+        android:pathData="M56,56h20v3h-20zM56,62h14v3h-14z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M37,38h20v3h-20zM37,44h12v3h-12z" />
+</vector>

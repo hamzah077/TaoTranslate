@@ -1,0 +1,216 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="18dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="ترجمة الصينية ← العربية والإنجليزية فوق أي تطبيق"
+            android:textSize="15sp" />
+
+        <!-- ١) تشغيل الخدمة -->
+        <TextView
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="١) تشغيل الترجمة فوق التطبيقات" />
+
+        <TextView
+            android:id="@+id/tvService"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnEnableService"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="فتح إعدادات إمكانية الوصول وتفعيل «TaoTranslate»" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="في أندرويد 13 وأحدث: إذا كان الخيار رمادياً ومكتوب «إعداد مقيّد»، افتح معلومات التطبيق ← النقاط الثلاث ⋮ أعلى الشاشة ← «السماح بالإعدادات المقيّدة» ثم ارجع وفعّل الخدمة."
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btnAppInfo"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="فتح معلومات التطبيق" />
+
+        <!-- ٢) القواميس -->
+        <TextView
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="٢) القواميس (صيني + إنجليزي + عربي)" />
+
+        <TextView
+            android:id="@+id/tvDict"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:lineSpacingExtra="4dp"
+            android:textSize="14sp" />
+
+        <CheckBox
+            android:id="@+id/cbMerge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="دمج عربي كامل لكل كلمات القاموس الآن (يستغرق وقتاً – وإلا يُدمج تدريجياً أثناء الاستخدام)" />
+
+        <Button
+            android:id="@+id/btnDownload"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="تحميل ودمج القواميس" />
+
+        <Button
+            android:id="@+id/btnImport"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="استيراد قاموس CC-CEDICT من ملف (txt / gz / zip)" />
+
+        <ProgressBar
+            android:id="@+id/progress"
+            style="@android:style/Widget.Material.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:max="100"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvProgress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btnCancel"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="إلغاء التحميل"
+            android:visibility="gone" />
+
+        <!-- ٣) الإعدادات -->
+        <TextView
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="٣) طريقة القراءة" />
+
+        <RadioGroup
+            android:id="@+id/rgSource"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <RadioButton
+                android:id="@+id/rbAuto"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="تلقائي – يُنصح به (في تاوباو يقرأ نص التطبيق + الكتابة داخل صور المنتجات)" />
+
+            <RadioButton
+                android:id="@+id/rbText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="نص التطبيق فقط (الأسرع)" />
+
+            <RadioButton
+                android:id="@+id/rbOcr"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="تصوير الشاشة دائماً OCR (للصور والألعاب – أندرويد 11+)" />
+        </RadioGroup>
+
+        <TextView
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="٤) طريقة العرض" />
+
+        <RadioGroup
+            android:id="@+id/rgDisplay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <RadioButton
+                android:id="@+id/rbList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="لوحة قائمة (الأصل + الإنجليزي + العربي + معاني الكلمات)" />
+
+            <RadioButton
+                android:id="@+id/rbInPlace"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="فوق النص مباشرة (العربي مكان الصيني)" />
+        </RadioGroup>
+
+        <CheckBox
+            android:id="@+id/cbEnglish"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="إظهار الترجمة الإنجليزية مع العربية" />
+
+        <Button
+            android:id="@+id/btnOpenTaobao"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="🛒 فتح تاوباو والبدء بالترجمة" />
+
+        <!-- ٥) تجربة -->
+        <TextView
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="٥) جرّب الترجمة" />
+
+        <EditText
+            android:id="@+id/etTest"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="اكتب أو الصق نصاً صينياً"
+            android:inputType="textMultiLine"
+            android:minLines="2"
+            android:text="你好，欢迎使用屏幕翻译。" />
+
+        <Button
+            android:id="@+id/btnTest"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="ترجم" />
+
+        <TextView
+            android:id="@+id/tvTest"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:lineSpacingExtra="3dp"
+            android:textIsSelectable="true"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:alpha="0.7"
+            android:text="القاموس الصيني: CC-CEDICT (رخصة CC BY-SA 4.0) من MDBG. الترجمة على الجهاز عبر Google ML Kit – بعد تحميل القواميس تعمل بدون إنترنت ولا يُرسل أي نص لأي خادم."
+            android:textSize="12sp" />
+    </LinearLayout>
+</ScrollView>

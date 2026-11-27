@@ -1,0 +1,87 @@
+package com.tarjuman.overlay.translate
+
+import android.util.LruCache
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.Translator
+import com.google.mlkit.nl.translate.TranslatorOptions
+import com.tarjuman.overlay.dict.DictionaryManager
+import com.tarjuman.overlay.dict.Taobao
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.tasks.await
+
+/** ترجمة على الجهاز: صيني ← إنجليزي ← عربي (بدون إنترنت بعد تحميل النماذج) */
+class TranslationEngine {
+
+    data class Result(
+        val source: String,
+        val english: String,
+        val arabic: String,
+        val error: String? = null
+    )
+
+    private val zhEn: Translator = Translation.getClient(
+        TranslatorOptions.Builder()
+            .setSourceLanguage(TranslateLanguage.CHINESE)
+            .setTargetLanguage(TranslateLanguage.ENGLISH)
+            .build()
+    )
+    private val enAr: Translator = Translation.getClient(
+        TranslatorOptions.Builder()
+            .setSourceLanguage(TranslateLanguage.ENGLISH)
+            .setTargetLanguage(TranslateLanguage.ARABIC)
+            .build()
+    )
+
+    private val cache = LruCache<String, Result>(1500)
+    private val glossCache = LruCache<String, String>(3000)
+
+    @Volatile private var ready = false
+
+    suspend fun isReady(): Boolean {
+        if (!ready) ready = DictionaryManager.modelsReady()
+        return ready
+    }
+
+    suspend fun translate(text: String): Result {
+        val key = text.trim()
+        cache.get(key)?.let { return it }
+        Taobao.lookup(key)?.let { return it }
+        return try {
+            val en = zhEn.translate(key).await()
+            val ar = enAr.translate(en).await()
+            Result(key, en, ar).also { cache.put(key, it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result(key, "", "", e.message ?: "خطأ في الترجمة")
+        }
+    }
+
+    suspend fun translateAll(texts: List<String>): List<Result> = coroutineScope {
+        val sem = Semaphore(4)
+        texts.map { t -> async { sem.withPermit { translate(t) } } }.awaitAll()
+    }
+
+    suspend fun englishToArabic(text: String): String {
+        if (text.isBlank()) return ""
+        glossCache.get(text)?.let { return it }
+        return try {
+            enAr.translate(text).await().also { glossCache.put(text, it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun close() {
+        zhEn.close()
+        enAr.close()
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TaoTranslate</string>
+    <string name="service_label">TaoTranslate – ترجمة الصينية فوق التطبيقات</string>
+    <string name="accessibility_desc">يقرأ النص الصيني الظاهر في التطبيق المفتوح (أو يصوّر الشاشة عند الحاجة) ويعرض ترجمته الفورية إلى العربية والإنجليزية في فقاعة عائمة فوق التطبيقات. تتم الترجمة على جهازك بدون إرسال النص لأي خادم.</string>
+</resources>
