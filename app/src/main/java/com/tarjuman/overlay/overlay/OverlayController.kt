@@ -335,6 +335,17 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
         return v
     }
 
+    /** أماكن الترجمات المرسومة حالياً */
+    fun drawnRects(): List<android.graphics.Rect> = inPlace?.drawnRects().orEmpty()
+
+    /** مكان الفقاعة (مع هامش) حتى نتجاهل حرف 译 في قراءة الصورة */
+    fun bubbleRect(): android.graphics.Rect? {
+        val b = bubble ?: return null
+        val size = b.width.takeIf { it > 0 } ?: dp(52)
+        val m = dp(10)
+        return android.graphics.Rect(bubbleLp.x - m, bubbleLp.y - m, bubbleLp.x + size + m, bubbleLp.y + size + m + dp(40))
+    }
+
     fun clearInPlace() {
         inPlace?.setItems(emptyList(), Prefs.wantEnglish(svc), Prefs.wantArabic(svc))
     }

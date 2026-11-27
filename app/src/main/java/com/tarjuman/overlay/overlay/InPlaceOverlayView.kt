@@ -35,7 +35,8 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
         val textTop: Float,
         val blur: Bitmap?,
         val blurDst: RectF?,
-        val tint: Int
+        val tint: Int,
+        val textLeftPad: Float
     )
 
     private val dm = resources.displayMetrics
@@ -100,42 +101,48 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
         val pad = if (styled) dp(1f) else dp(5f)
         val left = (b.bounds.left - loc[0]).toFloat()
         val top = (b.bounds.top - loc[1]).toFloat()
-        var w = b.bounds.width().toFloat()
+        val w0 = b.bounds.width().toFloat()
         val h = b.bounds.height().toFloat()
-        if (!styled) w = w.coerceAtLeast(dp(140f))
-        w = w.coerceAtMost(width - dp(4f)).coerceAtLeast(dp(24f))
-        val innerW = (w - 2 * pad).toInt().coerceAtLeast(8)
         val innerH = (h - 2 * pad).coerceAtLeast(sp(9f))
 
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = if (styled) b.fg else Color.WHITE
-            typeface = if (styled && h > dp(18f) && b.text.length <= 12) Fonts.bold(context) else Fonts.medium(context)
+            typeface = if (styled && b.text.length <= 8 && h > dp(22f)) Fonts.bold(context) else Fonts.medium(context)
         }
 
-        // أكبر خط يدخل في مساحة النص الأصلي (بحث ثنائي بين 8sp وارتفاع السطر الأصلي)
-        val maxSize = (h * 0.72f).coerceIn(sp(9f), sp(22f))
-        val minSize = sp(8f)
-        var lo = minSize
-        var hi = maxSize
-        var layout = makeLayout(text, paint.also { it.textSize = hi }, innerW)
-        if (layout.height > innerH) {
-            repeat(7) {
-                val mid = (lo + hi) / 2
-                paint.textSize = mid
-                if (makeLayout(text, paint, innerW).height <= innerH) lo = mid else hi = mid
+        // حجم الخط الأصلي تقريباً: الحرف الصيني مربع، فنقدّره من المساحة وعدد الحروف
+        val n = b.text.count { !it.isWhitespace() }.coerceAtLeast(1)
+        val estimated = minOf(h * 0.8f, kotlin.math.sqrt(w0 * h / n) * 0.95f)
+        val maxSize = estimated.coerceIn(sp(9f), sp(19f))
+        val readable = sp(10f)
+
+        // نجرب نفس العرض، وإذا صار الخط صغير جداً نوسّع المربع شوي بدل ما نكتب بخط ميكروسكوبي
+        var w = (if (styled) w0 else w0.coerceAtLeast(dp(140f))).coerceIn(dp(24f), width - dp(4f))
+        var fit = fitText(text, paint, (w - 2 * pad).toInt().coerceAtLeast(8), innerH, maxSize)
+        if (fit.second < readable) {
+            for (factor in floatArrayOf(1.3f, 1.6f, 2f)) {
+                val wider = (w0 * factor).coerceAtMost(width - dp(4f))
+                val f = fitText(text, paint, (wider - 2 * pad).toInt().coerceAtLeast(8), innerH, maxSize)
+                w = wider
+                fit = f
+                if (f.second >= readable) break
             }
-            paint.textSize = lo
-            layout = makeLayout(text, paint, innerW)
         }
+        paint.textSize = fit.second
+        val layout = fit.first
 
         // إذا حتى أصغر خط ما دخل، نمد المربع للأسفل بدل ما نقص الكلام
         val boxH = maxOf(h, layout.height + 2 * pad)
-        val l = left.coerceIn(0f, (width - w).coerceAtLeast(0f))
+        // العربي يتمدد لليسار (بداية السطر يمين)، الإنجليزي لليمين
+        val growLeft = showArabic && w > w0
+        val l0 = if (growLeft) left + w0 - w else left
+        val l = l0.coerceIn(0f, (width - w).coerceAtLeast(0f))
         val t = top.coerceIn(0f, (height - boxH).coerceAtLeast(0f))
-        val box = RectF(l - dp(3f), t - dp(2f), l + w + dp(3f), t + boxH + dp(2f))
+        val m = if (styled && b.uniform) dp(1.5f) else dp(3f)
+        val box = RectF(l - m, t - dp(1f), l + w + m, t + boxH + dp(1f))
         val textTop = t + (boxH - layout.height) / 2f
         val bg = if (styled) b.bg else 0xEB101820.toInt()
-        // طبقة زجاجية فوق البلر: فاتحة على الخلفيات الفاتحة وغامقة على الغامقة، حتى يوضح الخط
+        // طبقة زجاجية فوق البلر (للصور فقط): فاتحة على الفاتح وغامقة على الغامق
         val light = Color.red(bg) * 0.299 + Color.green(bg) * 0.587 + Color.blue(bg) * 0.114 > 140
         val tint = if (light) 0x8CFFFFFF.toInt() else 0x73000000
         val blurDst = b.blurRect?.let {
@@ -144,7 +151,32 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
                 (it.right - loc[0]).toFloat(), (it.bottom - loc[1]).toFloat()
             )
         }
-        return Item(box, layout, bg, styled, textTop, b.blur?.takeIf { styled && !it.isRecycled }, blurDst, tint)
+        val blur = b.blur?.takeIf { styled && !b.uniform && !it.isRecycled }
+        return Item(box, layout, bg, styled, textTop, blur, blurDst, tint, pad + m)
+    }
+
+    /** أكبر خط (≤ maxSize) يدخل في الارتفاع المتاح – بحث ثنائي */
+    private fun fitText(text: CharSequence, paint: TextPaint, innerW: Int, innerH: Float, maxSize: Float): Pair<StaticLayout, Float> {
+        var lo = sp(7.5f)
+        var hi = maxSize
+        paint.textSize = hi
+        val first = makeLayout(text, paint, innerW)
+        if (first.height <= innerH) return first to hi
+        repeat(7) {
+            val mid = (lo + hi) / 2
+            paint.textSize = mid
+            if (makeLayout(text, paint, innerW).height <= innerH) lo = mid else hi = mid
+        }
+        paint.textSize = lo
+        return makeLayout(text, paint, innerW) to lo
+    }
+
+    /** أماكن الترجمات المرسومة الآن (بإحداثيات الشاشة) */
+    fun drawnRects(): List<android.graphics.Rect> = items.map {
+        android.graphics.Rect(
+            (it.box.left + loc[0]).toInt(), (it.box.top + loc[1]).toInt(),
+            (it.box.right + loc[0]).toInt(), (it.box.bottom + loc[1]).toInt()
+        )
     }
 
     private fun makeLayout(text: CharSequence, paint: TextPaint, width: Int): StaticLayout =
@@ -158,7 +190,11 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         for (it in items) {
-            val radius = if (it.styled) dp(6f) else dp(8f)
+            val radius = when {
+                !it.styled -> dp(8f)
+                it.blur != null -> dp(6f)
+                else -> dp(2f)
+            }
             if (it.blur != null && it.blurDst != null) {
                 // خلفية بلر: الصورة المموّهة مقصوصة على شكل المربع
                 clip.reset()
@@ -174,9 +210,8 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
                 canvas.drawRoundRect(it.box, radius, radius, bgPaint)
             }
             if (!it.styled) canvas.drawRoundRect(it.box, radius, radius, stroke)
-            val pad = if (it.styled) dp(1f) else dp(5f)
             canvas.save()
-            canvas.translate(it.box.left + dp(3f) + pad, it.textTop)
+            canvas.translate(it.box.left + it.textLeftPad, it.textTop)
             it.layout.draw(canvas)
             canvas.restore()
         }

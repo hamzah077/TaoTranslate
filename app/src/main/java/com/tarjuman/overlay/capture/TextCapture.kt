@@ -26,6 +26,12 @@ data class TextBlock(val text: String, val bounds: Rect) {
     var blur: Bitmap? = null
     /** المنطقة اللي تغطيها صورة البلر على الشاشة */
     var blurRect: Rect? = null
+    /** خلفية بلون واحد (نرسم بنفس اللون كأنه جزء من التطبيق) أو صورة (نستخدم البلر) */
+    var uniform: Boolean = true
+
+    fun copyStyleFrom(o: TextBlock) {
+        bg = o.bg; fg = o.fg; blur = o.blur; blurRect = o.blurRect; uniform = o.uniform
+    }
 }
 
 /** يقرأ النص مباشرة من عناصر التطبيق المفتوح (سريع ودقيق) */
@@ -70,30 +76,54 @@ object NodeTextCollector {
             emptyList()
         }
         val list = roots.ifEmpty { listOfNotNull(service.rootInActiveWindow) }
-        for (r in list) walk(r, out, seen, 0, maxBlocks)
-        return out
+        val dm = service.resources.displayMetrics
+        val limits = Limits((60 * dm.density).toInt(), dm.widthPixels.toLong() * dm.heightPixels / 5)
+        for (r in list) walk(r, out, seen, 0, maxBlocks, limits)
+        // نحذف الحاويات الكبيرة اللي تكرر نص عنصر داخلها (مثل أزرار الشريط السفلي)
+        return out.filterNot { big ->
+            out.any { small -> small !== big && small.text == big.text && big.bounds.contains(small.bounds) && big.bounds != small.bounds }
+        }
     }
+
+    /**
+     * توقيع للمقارنة السريعة: نتجاهل الأرقام (العدادات التنازلية والأسعار المتحركة)
+     * حتى ما نعيد الترجمة كل ثانية بسبب عداد.
+     */
+    fun stableSignature(blocks: List<TextBlock>): Int =
+        blocks.joinToString("|") { it.text.filterNot { c -> c.isDigit() } + "@" + it.bounds.left + "," + it.bounds.top }
+            .hashCode()
+
+    private class Limits(val maxDescHeight: Int, val maxArea: Long)
 
     private fun walk(
         node: AccessibilityNodeInfo,
         out: MutableList<TextBlock>,
         seen: MutableSet<String>,
         depth: Int,
-        max: Int
+        max: Int,
+        lim: Limits
     ) {
         if (depth > 80 || out.size >= max) return
         if (!node.isVisibleToUser) return
-        val t = (node.text ?: node.contentDescription)?.toString()?.trim()
-        if (!t.isNullOrEmpty() && Cjk.containsHan(t)) {
-            val r = Rect()
-            node.getBoundsInScreen(r)
-            if (!r.isEmpty && seen.add(t + "@" + r.toShortString())) {
-                out.add(TextBlock(t.take(600), r))
-            }
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        var t = node.text?.toString()?.trim()
+        if (t.isNullOrEmpty()) {
+            // الوصف المخفي (contentDescription) نقبله فقط لعنصر صغير بدون أبناء وليس صورة،
+            // عشان ما نغطي صور المنتجات بكلمة «صورة المنتج»
+            val cd = node.contentDescription?.toString()?.trim()
+            val cls = node.className?.toString().orEmpty()
+            val isImage = cls.contains("Image", ignoreCase = true)
+            if (!cd.isNullOrEmpty() && node.childCount == 0 && !isImage && r.height() <= lim.maxDescHeight) t = cd
+        }
+        if (!t.isNullOrEmpty() && Cjk.containsHan(t) && !r.isEmpty &&
+            r.width().toLong() * r.height() <= lim.maxArea * 2
+        ) {
+            if (seen.add(t + "@" + r.toShortString())) out.add(TextBlock(t.take(600), r))
         }
         for (i in 0 until node.childCount) {
             val c = node.getChild(i) ?: continue
-            walk(c, out, seen, depth + 1, max)
+            walk(c, out, seen, depth + 1, max, lim)
         }
     }
 }
@@ -169,11 +199,18 @@ object ColorSampler {
         for (b in blocks) {
             val r = Rect(b.bounds)
             if (!r.intersect(0, 0, bmp.width, bmp.height) || r.width() < 3 || r.height() < 3) continue
-            val bg = background(bmp, r)
+            val (bg, uniform) = background(bmp, r)
             b.bg = bg
+            b.uniform = uniform
             b.fg = foreground(bmp, r, bg)
-            b.blurRect = blurRectFor(bmp, r)
-            b.blur = b.blurRect?.let { blurPatch(bmp, it) }
+            // البلر فقط فوق الصور؛ الخلفيات العادية نرسمها بنفس لونها كأنها جزء من التطبيق
+            if (!uniform) {
+                b.blurRect = blurRectFor(bmp, r)
+                b.blur = b.blurRect?.let { blurPatch(bmp, it) }
+            } else {
+                b.blurRect = null
+                b.blur = null
+            }
         }
     }
 
@@ -221,7 +258,8 @@ object ColorSampler {
         return out
     }
 
-    private fun background(bmp: Bitmap, r: Rect): Int {
+    /** @return (لون الخلفية، هل هي لون واحد تقريباً) */
+    private fun background(bmp: Bitmap, r: Rect): Pair<Int, Boolean> {
         val counts = HashMap<Int, IntArray>() // مفتاح مُكمّم ← [عدد، مجموع أحمر، أخضر، أزرق]
         fun add(x: Int, y: Int) {
             val c = bmp.getPixel(x, y)
@@ -239,8 +277,10 @@ object ColorSampler {
         while (x < r.right) { add(x, top); add(x, bottom); x += stepX }
         var y = r.top
         while (y < r.bottom) { add(left, y); add(right, y); y += stepY }
-        val best = counts.values.maxByOrNull { it[0] } ?: return Color.WHITE
-        return Color.rgb(best[1] / best[0], best[2] / best[0], best[3] / best[0])
+        val best = counts.values.maxByOrNull { it[0] } ?: return Color.WHITE to true
+        val total = counts.values.sumOf { it[0] }
+        val uniform = best[0] >= total * 0.6
+        return Color.rgb(best[1] / best[0], best[2] / best[0], best[3] / best[0]) to uniform
     }
 
     private fun foreground(bmp: Bitmap, r: Rect, bg: Int): Int {

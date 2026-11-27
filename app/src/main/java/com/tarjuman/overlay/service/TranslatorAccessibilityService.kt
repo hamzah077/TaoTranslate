@@ -79,8 +79,13 @@ class TranslatorAccessibilityService : AccessibilityService() {
         if (event.packageName?.toString() == packageName) return
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                hideForMotion()
-                schedule(full = true, delayMs = 300)
+                if (isMajorScroll(event)) {
+                    hideForMotion()
+                    schedule(full = true, delayMs = 300)
+                } else {
+                    // شريط متحرك/بانر/تبويبات صغيرة: لا نخفي الترجمة
+                    schedule(full = false, delayMs = 600)
+                }
             }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 hideForMotion()
@@ -88,6 +93,14 @@ class TranslatorAccessibilityService : AccessibilityService() {
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> schedule(full = false, delayMs = 600)
         }
+    }
+
+    /** تمرير الصفحة الرئيسي فقط (قائمة كبيرة) – نتجاهل البانرات والأشرطة الصغيرة المتحركة */
+    private fun isMajorScroll(e: AccessibilityEvent): Boolean {
+        val src = e.source ?: return false
+        val r = android.graphics.Rect()
+        src.getBoundsInScreen(r)
+        return r.height() >= resources.displayMetrics.heightPixels * 0.35f
     }
 
     private fun hideForMotion() {
@@ -109,12 +122,12 @@ class TranslatorAccessibilityService : AccessibilityService() {
             pendingFull = false
             if (!f && Prefs.source(this@TranslatorAccessibilityService) != Prefs.Source.OCR) {
                 // فحص سريع بدون تصوير: هل تغيّر النص فعلاً؟
-                val sig = NodeTextCollector.collect(this@TranslatorAccessibilityService).hashCode()
+                val sig = NodeTextCollector.stableSignature(NodeTextCollector.collect(this@TranslatorAccessibilityService))
                 if (sig == lastNodeSig) return@launch
             } else if (!f) {
                 return@launch
             }
-            scan(fromLive = true)
+            scan(fromLive = true, full = f)
         }
     }
 
@@ -189,7 +202,13 @@ class TranslatorAccessibilityService : AccessibilityService() {
 
     // ───────────────────────── القراءة والترجمة ─────────────────────────
 
-    fun scan(fromLive: Boolean = false) {
+    private var lastExtra: List<TextBlock> = emptyList()
+
+    /**
+     * @param full true بعد التمرير أو صفحة جديدة (الترجمة مخفية أصلاً فنقرأ كل شيء من جديد)،
+     * false لتغيّر بسيط: نحدّث بدون ما نخفي شيء، ونحتفظ بالألوان والترجمات الموجودة
+     */
+    fun scan(fromLive: Boolean = false, full: Boolean = true) {
         if (fromLive && scanJob?.isActive == true) return
         scanJob?.cancel()
         scanJob = scope.launch {
@@ -207,7 +226,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 val nodes = (if (src != Prefs.Source.OCR) NodeTextCollector.collect(ctx) else emptyList())
                     .sortedWith(compareBy<TextBlock>({ it.bounds.top }, { it.bounds.left }))
                     .take(80)
-                lastNodeSig = nodes.hashCode()
+                lastNodeSig = NodeTextCollector.stableSignature(nodes)
 
                 // في تاوباو وتطبيقات التسوق: نص التطبيق + الكتابة داخل صور المنتجات
                 val hybrid = src == Prefs.Source.AUTO &&
@@ -217,10 +236,14 @@ class TranslatorAccessibilityService : AccessibilityService() {
 
                 // لقطة الشاشة: للصور (OCR) وللبلر والألوان في وضع «فوق النص»
                 var shot: Bitmap? = null
+                // في وضع «فوق النص» ما نخفي شيء (بدون وميض): نتجاهل أماكن ترجماتنا والفقاعة في الصورة
+                val drawn = if (inPlace) overlay.drawnRects() else emptyList()
+                val avoid = drawn + listOfNotNull(overlay.bubbleRect())
+                val hide = !inPlace
                 if ((needOcr || inPlace) && Build.VERSION.SDK_INT >= 30) {
-                    overlay.setHiddenForCapture(true)
+                    if (hide) overlay.setHiddenForCapture(true)
                     try {
-                        delay(60)
+                        if (hide) delay(60)
                         shot = ScreenCapture.take(ctx)
                     } catch (e: CancellationException) {
                         throw e
@@ -229,7 +252,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
                             Toast.makeText(ctx, e.message ?: "تعذّر تصوير الشاشة", Toast.LENGTH_SHORT).show()
                         }
                     } finally {
-                        overlay.setHiddenForCapture(false)
+                        if (hide) overlay.setHiddenForCapture(false)
                     }
                 } else if (needOcr && src == Prefs.Source.OCR) {
                     Toast.makeText(ctx, "قراءة الصور (OCR) تحتاج أندرويد 11 أو أحدث", Toast.LENGTH_SHORT).show()
@@ -242,7 +265,23 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 var extra: List<TextBlock> = emptyList()
                 val bmp: Bitmap? = shot
                 try {
-                    if (bmp != null && inPlace) withContext(Dispatchers.Default) { ColorSampler.apply(nodes, bmp) }
+                    if (inPlace) {
+                        // نفس النص في نفس المكان ← نفس الشكل (ثبات)، المغطّى بترجمتنا ← لون جاره السابق، الجديد ← نقيس
+                        val prev = lastResults.map { it.first }
+                        val toSample = ArrayList<TextBlock>()
+                        for (b in nodes) {
+                            val same = prev.firstOrNull { it.bounds == b.bounds && it.text == b.text && it.bg != android.graphics.Color.TRANSPARENT }
+                            val covered = avoid.any { android.graphics.Rect.intersects(it, b.bounds) }
+                            when {
+                                same != null -> b.copyStyleFrom(same)
+                                covered -> prev.firstOrNull {
+                                    android.graphics.Rect.intersects(it.bounds, b.bounds) && it.bg != android.graphics.Color.TRANSPARENT
+                                }?.let { b.copyStyleFrom(it) } ?: run { if (bmp != null) toSample.add(b) }
+                                bmp != null -> toSample.add(b)
+                            }
+                        }
+                        if (bmp != null && toSample.isNotEmpty()) withContext(Dispatchers.Default) { ColorSampler.apply(toSample, bmp) }
+                    }
                     if (needOcr && bmp != null) {
                         val ocr = try {
                             OcrCapture.recognize(bmp)
@@ -251,8 +290,10 @@ class TranslatorAccessibilityService : AccessibilityService() {
                         } catch (_: Exception) {
                             emptyList()
                         }
-                        extra = if (src == Prefs.Source.OCR || nodes.isEmpty()) ocr
-                        else NodeTextCollector.merge(nodes, ocr).drop(nodes.size)
+                        // نتجاهل أي شيء تحت ترجماتنا أو تحت الفقاعة
+                        val clean = ocr.filter { o -> avoid.none { android.graphics.Rect.intersects(it, o.bounds) } }
+                        extra = if (src == Prefs.Source.OCR || nodes.isEmpty()) clean
+                        else NodeTextCollector.merge(nodes, clean).drop(nodes.size)
                         extra = extra.take((80 - nodes.size).coerceAtLeast(0))
                         val more = extra
                         if (inPlace && more.isNotEmpty()) {
@@ -265,6 +306,15 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 } finally {
                     bmp?.recycle()
                 }
+                // تحديث بسيط: نحتفظ بنصوص الصور السابقة (مغطاة بترجمتنا فما نقدر نقرأها الآن)
+                if (!full && inPlace) {
+                    val keep = lastExtra.filter { pe ->
+                        extra.none { android.graphics.Rect.intersects(it.bounds, pe.bounds) } &&
+                            nodes.none { android.graphics.Rect.intersects(it.bounds, pe.bounds) }
+                    }
+                    extra = keep + extra
+                }
+                lastExtra = extra
 
                 val blocks = nodes + extra
                 val sig = blocks.hashCode()

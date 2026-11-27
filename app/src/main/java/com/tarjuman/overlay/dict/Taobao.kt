@@ -34,7 +34,7 @@ object Taobao {
         "领券购买" to ("Get coupon & buy" to "خذ الكوبون واشترِ"),
         "领券" to ("Get coupon" to "احصل على كوبون"),
         "优惠券" to ("Coupon" to "كوبون خصم"),
-        "券后价" to ("Price after coupon" to "السعر بعد الكوبون"),
+        "券后价" to ("After coupon" to "بعد الكوبون"),
         "券后" to ("After coupon" to "بعد الكوبون"),
         "到手价" to ("Final price" to "السعر النهائي"),
         "原价" to ("Original price" to "السعر الأصلي"),
