@@ -99,9 +99,21 @@ class MainActivity : AppCompatActivity() {
         setupLanguage()
         setupSettings()
 
-        WorkManager.getInstance(this)
-            .getWorkInfosForUniqueWorkLiveData(DictionarySetupWorker.UNIQUE)
+        val wm = WorkManager.getInstance(this)
+        wm.getWorkInfosForUniqueWorkLiveData(DictionarySetupWorker.UNIQUE)
             .observe(this) { infos -> onWork(infos.firstOrNull()) }
+
+        // قاموس الكلمات مدمج داخل التطبيق: نجهّزه تلقائياً أول مرة (بدون تحميل نماذج)
+        lifecycleScope.launch {
+            val empty = withContext(Dispatchers.IO) { db.entryCount() == 0L }
+            val running = withContext(Dispatchers.IO) {
+                runCatching {
+                    wm.getWorkInfosForUniqueWork(DictionarySetupWorker.UNIQUE).get()
+                        .any { !it.state.isFinished }
+                }.getOrDefault(false)
+            }
+            if (empty && !running) DictionarySetupWorker.enqueue(this@MainActivity, false, null, models = false)
+        }
     }
 
     override fun onResume() {
@@ -156,7 +168,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openTaobao() {
         if (!isServiceEnabled()) {
-            Toast.makeText(this, "فعّل الخدمة أولاً (الخطوة ٢)", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "فعّل الخدمة أولاً", Toast.LENGTH_LONG).show()
             return
         }
         val launch = packageManager.getLaunchIntentForPackage(Taobao.TAOBAO_PACKAGE)
@@ -228,22 +240,25 @@ class MainActivity : AppCompatActivity() {
             val needAr = Prefs.wantArabic(this@MainActivity)
             val modelsOk = runCatching { DictionaryManager.modelsReady(needAr) }.getOrDefault(false)
             val (count, merged) = withContext(Dispatchers.IO) { db.entryCount() to db.mergedCount() }
+            val offline = Prefs.offlineOnly(this@MainActivity)
             tvDict.text = buildString {
+                if (!offline) append("✅ الترجمة أونلاين (Google) – جاهزة بدون تحميل\n")
                 append(if (modelsOk) "✅" else "⭕")
-                append(" نماذج الترجمة (صيني / إنجليزي / عربي)\n")
-                append(if (count > 0) "✅" else "⭕")
-                append(" قاموس الكلمات الصيني")
-                if (count > 0) append(" – ${nf.format(count)} كلمة")
+                append(" الترجمة بدون إنترنت")
+                append(if (modelsOk) " – محمّلة\n" else if (offline) " – مطلوبة لوضع بدون إنترنت\n" else " – اختيارية\n")
+                append(if (count > 0) "✅" else "⏳")
+                append(" قاموس معاني الكلمات الصيني")
+                append(if (count > 0) " – ${nf.format(count)} كلمة" else " – يتجهّز…")
                 if (count > 0 && merged > 0) append("\n     العربي المدموج: ${nf.format(merged)}")
             }
-            btnDownload.text = if (modelsOk && count > 0) "إعادة تحميل القواميس" else "تحميل القواميس"
+            btnDownload.text = if (modelsOk) "إعادة تحميل الترجمة بدون إنترنت" else "تحميل الترجمة بدون إنترنت (اختياري)"
 
+            val canTranslate = !offline || modelsOk
             tvReady.text = when {
-                modelsOk && serviceOn ->
+                canTranslate && serviceOn ->
                     "✅ جاهز! افتح تاوباو واضغط الفقاعة 译 على أي صفحة.\nضغطة مطوّلة على الفقاعة = ترجمة مباشرة وخيارات."
-                !modelsOk && !serviceOn -> "أكمل الخطوتين تحت: حمّل القواميس، ثم فعّل الخدمة."
-                !modelsOk -> "باقي خطوة: حمّل القواميس (الخطوة ١)."
-                else -> "باقي خطوة: فعّل الخدمة (الخطوة ٢)."
+                !serviceOn -> "باقي خطوة وحدة: فعّل الخدمة تحت."
+                else -> "وضع «بدون إنترنت» مفعّل: حمّل الترجمة بدون إنترنت، أو ألغِ الوضع."
             }
         }
     }
@@ -259,6 +274,13 @@ class MainActivity : AppCompatActivity() {
                 Prefs.Lang.BOTH -> R.id.btnLangBoth
             }
         )
+        val cbOffline = findViewById<CheckBox>(R.id.cbOffline)
+        cbOffline.isChecked = Prefs.offlineOnly(this)
+        cbOffline.setOnCheckedChangeListener { _, v ->
+            Prefs.setOfflineOnly(this, v)
+            refreshStatus()
+        }
+
         group.addOnButtonCheckedListener { _, id, checked ->
             if (!checked) return@addOnButtonCheckedListener
             Prefs.setLang(
@@ -304,11 +326,11 @@ class MainActivity : AppCompatActivity() {
         val text = findViewById<EditText>(R.id.etTest).text.toString().trim()
         if (text.isEmpty()) return
         lifecycleScope.launch {
-            val eng = testEngine ?: TranslationEngine().also { testEngine = it }
+            val eng = testEngine ?: TranslationEngine(this@MainActivity).also { testEngine = it }
             val wantAr = Prefs.wantArabic(this@MainActivity)
             val wantEn = Prefs.wantEnglish(this@MainActivity)
             if (!eng.isReady(wantAr)) {
-                tvTest.text = "حمّل القواميس أولاً (الخطوة ١)."
+                tvTest.text = "وضع «بدون إنترنت» مفعّل والنماذج غير محمّلة."
                 return@launch
             }
             tvTest.text = "…"

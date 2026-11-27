@@ -20,6 +20,15 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: دمج قاموس CC-CEDICT داخل التطبيق
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fL --retry 3 --max-time 120 -o app/src/main/assets/cedict.txt.gz \
+            https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz \
+            && gzip -t app/src/main/assets/cedict.txt.gz \
+            && ls -la app/src/main/assets/ \
+            || { echo "::warning::تعذّر تنزيل القاموس – سيُحمّل من داخل التطبيق"; rm -f app/src/main/assets/cedict.txt.gz; }
+
       - name: Build APK
         run: |
           chmod +x gradlew

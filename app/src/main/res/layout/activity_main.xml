@@ -98,6 +98,54 @@
                 <TextView
                     style="@style/Hint"
                     android:text="تقدر تغيّرها كمان من الفقاعة: ضغطة مطوّلة ← لغة الترجمة" />
+
+                <CheckBox
+                    android:id="@+id/cbOffline"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="بدون إنترنت فقط (يحتاج تحميل الترجمة بدون إنترنت تحت)"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- الخطوة ٢: تفعيل الخدمة -->
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="الخطوة الوحيدة – تفعيل الترجمة فوق التطبيقات" />
+
+                <TextView
+                    android:id="@+id/tvService"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textSize="14sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnEnableService"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="تفعيل الخدمة"
+                    app:cornerRadius="12dp" />
+
+                <TextView
+                    android:id="@+id/tvRestricted"
+                    style="@style/Hint"
+                    android:text="إذا كان الزر رمادي أو طلع «إعداد مقيّد»: اضغط «معلومات التطبيق» ← النقاط ⋮ فوق ← «السماح بالإعدادات المقيّدة»، ثم ارجع واضغط «تفعيل الخدمة»." />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAppInfo"
+                    style="@style/Widget.MaterialComponents.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="معلومات التطبيق" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -111,7 +159,7 @@
 
                 <TextView
                     style="@style/CardTitle"
-                    android:text="الخطوة ١ – تحميل القواميس" />
+                    android:text="📚 القواميس" />
 
                 <TextView
                     android:id="@+id/tvDict"
@@ -125,7 +173,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:text="تحميل القواميس"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:text="تحميل الترجمة بدون إنترنت (اختياري)"
                     app:cornerRadius="12dp" />
 
                 <ProgressBar
@@ -165,46 +214,6 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="استيراد القاموس من ملف" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <!-- الخطوة ٢: تفعيل الخدمة -->
-        <com.google.android.material.card.MaterialCardView style="@style/Card">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-
-                <TextView
-                    style="@style/CardTitle"
-                    android:text="الخطوة ٢ – تفعيل الترجمة فوق التطبيقات" />
-
-                <TextView
-                    android:id="@+id/tvService"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:textSize="14sp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnEnableService"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="تفعيل الخدمة"
-                    app:cornerRadius="12dp" />
-
-                <TextView
-                    android:id="@+id/tvRestricted"
-                    style="@style/Hint"
-                    android:text="إذا كان الزر رمادي أو طلع «إعداد مقيّد»: اضغط «معلومات التطبيق» ← النقاط ⋮ فوق ← «السماح بالإعدادات المقيّدة»، ثم ارجع واضغط «تفعيل الخدمة»." />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnAppInfo"
-                    style="@style/Widget.MaterialComponents.Button.TextButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="معلومات التطبيق" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

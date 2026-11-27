@@ -45,6 +45,7 @@ object DictionaryManager {
         val model = TranslateRemoteModel.Builder(lang).build()
         if (mgr.isModelDownloaded(model).await() == true) return
 
+        clearStuckDownloads(ctx)
         val task = mgr.download(model, DownloadConditions.Builder().build())
         var lastBytes = -1L
         var lastChange = SystemClock.elapsedRealtime()
@@ -65,11 +66,29 @@ object DictionaryManager {
 
             if (SystemClock.elapsedRealtime() - lastChange > STALL_MS) {
                 throw IOException(
-                    "التحميل متوقف" + (st.reason?.let { " ($it)" } ?: "") +
-                        ". جرّب: شغّل الواي فاي، أوقف «توفير البيانات»، وتأكد إن تطبيق «مدير التنزيلات» مفعّل، ثم أعد المحاولة."
+                    "تحميل نماذج «بدون إنترنت» ما بدأ" + (st.reason?.let { " ($it)" } ?: "") +
+                        ". الترجمة أونلاين تشتغل عادي. لو تبي بدون إنترنت: شغّل الواي فاي، أوقف «توفير البيانات»، " +
+                        "وتأكد إن «مدير التنزيلات» مفعّل في إعدادات التطبيقات، ثم أعد المحاولة."
                 )
             }
             delay(2000)
+        }
+    }
+
+    /** حذف تنزيلات قديمة معلّقة (من محاولات سابقة) حتى لا تسد قائمة الانتظار */
+    private fun clearStuckDownloads(ctx: Context) {
+        try {
+            val dm = ctx.getSystemService(DownloadManager::class.java)
+            val q = DownloadManager.Query().setFilterByStatus(
+                DownloadManager.STATUS_PENDING or DownloadManager.STATUS_PAUSED or DownloadManager.STATUS_FAILED
+            )
+            val ids = ArrayList<Long>()
+            dm.query(q)?.use { c ->
+                val iId = c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
+                while (c.moveToNext()) ids.add(c.getLong(iId))
+            }
+            if (ids.isNotEmpty()) dm.remove(*ids.toLongArray())
+        } catch (_: Exception) {
         }
     }
 

@@ -52,7 +52,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        engine = TranslationEngine()
+        engine = TranslationEngine(this)
         overlay = OverlayController(this)
         overlay.showBubble()
         Toast.makeText(this, "TaoTranslate يعمل – اضغط الفقاعة 译 للترجمة", Toast.LENGTH_SHORT).show()
@@ -140,7 +140,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
         scanJob = scope.launch {
             val wantAr = Prefs.wantArabic(this@TranslatorAccessibilityService)
             if (!engine.isReady(wantAr)) {
-                overlay.showMessage("القواميس غير محمّلة بعد. افتح تطبيق TaoTranslate واضغط «تحميل ودمج القواميس».")
+                overlay.showMessage("وضع «بدون إنترنت» مفعّل لكن نماذج الترجمة غير محمّلة. افتح TaoTranslate وحمّلها أو ألغِ الوضع.")
                 return@launch
             }
             if (!fromLive) {

@@ -23,7 +23,14 @@ class CedictImporter(private val db: DictionaryDb) {
             "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz",
             "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.zip"
         )
+        const val ASSET = "cedict.txt.gz"
         private val LINE = Regex("""^(\S+)\s+(\S+)\s+\[([^\]]*)]\s+/(.*)/\s*$""")
+    }
+
+    /** القاموس المدمج داخل التطبيق (يُضاف وقت البناء) */
+    fun importFromAssets(ctx: android.content.Context, cancelled: () -> Boolean): Int? {
+        val input = try { ctx.assets.open(ASSET) } catch (_: IOException) { return null }
+        return input.use { importStream(it, {}, cancelled) }
     }
 
     /** @param progress نسبة 0..100 (أو -1 إذا الحجم غير معروف) */

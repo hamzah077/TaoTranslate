@@ -46,11 +46,14 @@ class DictionarySetupWorker(ctx: Context, params: WorkerParameters) : CoroutineW
         const val KEY_ERROR = "error"
         private const val KEY_MERGE = "merge"
         private const val KEY_URI = "uri"
+        private const val KEY_MODELS = "models"
         private const val NOTIF_ID = 4201
 
-        fun enqueue(ctx: Context, fullMerge: Boolean, localFile: Uri? = null) {
+        fun enqueue(ctx: Context, fullMerge: Boolean, localFile: Uri? = null, models: Boolean = true) {
             val req = OneTimeWorkRequestBuilder<DictionarySetupWorker>()
-                .setInputData(workDataOf(KEY_MERGE to fullMerge, KEY_URI to localFile?.toString()))
+                .setInputData(
+                    workDataOf(KEY_MERGE to fullMerge, KEY_URI to localFile?.toString(), KEY_MODELS to models)
+                )
                 .build()
             WorkManager.getInstance(ctx).enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, req)
         }
@@ -64,12 +67,13 @@ class DictionarySetupWorker(ctx: Context, params: WorkerParameters) : CoroutineW
     override suspend fun doWork(): Result {
         val fullMerge = inputData.getBoolean(KEY_MERGE, false)
         val uri = inputData.getString(KEY_URI)
+        val wantModels = inputData.getBoolean(KEY_MODELS, true)
         val db = DictionaryDb.get(applicationContext)
         return try {
             // 1/3) قاموس الكلمات الصيني CC-CEDICT (تقدّم حقيقي) – فشله لا يوقف باقي التحميل
             var cedictError: String? = null
             if (uri != null || withContext(Dispatchers.IO) { db.entryCount() } == 0L) try {
-                val stage = if (uri != null) "١/٣ استيراد القاموس من الملف…" else "١/٣ قاموس الكلمات الصيني…"
+                val stage = if (uri != null) "١/٣ استيراد القاموس من الملف…" else "١/٣ تجهيز قاموس الكلمات الصيني…"
                 val pct = AtomicInteger(-1)
                 val job = currentCoroutineContext().job
                 coroutineScope {
@@ -83,7 +87,7 @@ class DictionarySetupWorker(ctx: Context, params: WorkerParameters) : CoroutineW
                                 val input = applicationContext.contentResolver.openInputStream(Uri.parse(uri))
                                     ?: throw IllegalStateException("تعذّر فتح الملف")
                                 input.use { importer.importStream(it, {}, { !job.isActive }) }
-                            } else {
+                            } else if (importer.importFromAssets(applicationContext) { !job.isActive } == null) {
                                 importer.downloadAndImport({ pct.set(it) }, { !job.isActive })
                             }
                         }
@@ -97,20 +101,30 @@ class DictionarySetupWorker(ctx: Context, params: WorkerParameters) : CoroutineW
                 cedictError = e.message ?: e.toString()
             }
 
-            // 2/3 و 3/3) نماذج الترجمة مع متابعة الميجابايت
-            DictionaryManager.MODELS.forEachIndexed { i, (code, name) ->
-                val step = if (i == 0) "٢/٣" else "٣/٣"
-                report("$step نموذج $name… جارٍ التجهيز", -1)
-                DictionaryManager.downloadModel(applicationContext, code) { text, pct ->
-                    report("$step نموذج $name: $text", pct)
+            // 2/3 و 3/3) نماذج «بدون إنترنت» (اختيارية – فشلها لا يوقف التطبيق)
+            var modelsError: String? = null
+            if (wantModels) try {
+                DictionaryManager.MODELS.forEachIndexed { i, (code, name) ->
+                    val step = if (i == 0) "٢/٣" else "٣/٣"
+                    report("$step نموذج $name (بدون إنترنت)… جارٍ التجهيز", -1)
+                    DictionaryManager.downloadModel(applicationContext, code) { text, pct ->
+                        report("$step نموذج $name (بدون إنترنت): $text", pct)
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                modelsError = e.message ?: e.toString()
             }
 
             // 3) دمج العربي الكامل (اختياري)
-            if (fullMerge) mergeArabic(db)
+            if (fullMerge && modelsError == null) mergeArabic(db)
 
-            val done = if (cedictError == null) "✓ تم تحميل القواميس"
-            else "✓ الترجمة جاهزة، لكن قاموس معاني الكلمات ما تحمّل: $cedictError\nتقدر تعيد المحاولة لاحقاً."
+            val done = buildString {
+                append("✓ الترجمة جاهزة")
+                if (cedictError != null) append("\n⚠ قاموس معاني الكلمات: $cedictError")
+                if (modelsError != null) append("\n⚠ $modelsError")
+            }
             report(done, 100)
             Result.success(workDataOf(KEY_STAGE to done))
         } catch (e: CancellationException) {

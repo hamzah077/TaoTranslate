@@ -26,6 +26,10 @@ object Prefs {
 
     fun setLang(c: Context, l: Lang) = sp(c).edit().putString("lang", l.name).apply()
 
+    /** true = لا نستخدم الإنترنت للترجمة (يحتاج تحميل النماذج) */
+    fun offlineOnly(c: Context) = sp(c).getBoolean("offline_only", false)
+    fun setOfflineOnly(c: Context, v: Boolean) = sp(c).edit().putBoolean("offline_only", v).apply()
+
     fun wantArabic(c: Context) = lang(c) != Lang.EN
     fun wantEnglish(c: Context) = lang(c) != Lang.AR
 }
