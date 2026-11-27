@@ -98,9 +98,16 @@ class TranslatorAccessibilityService : AccessibilityService() {
         if (lastResults.isNotEmpty()) overlay.showResults(lastResults) else scan()
     }
 
-    fun toggleEnglish() {
-        Prefs.setShowEnglish(this, !Prefs.showEnglish(this))
-        if (overlay.isShowingResults && lastResults.isNotEmpty()) overlay.showResults(lastResults)
+    /** العربية ← English ← الاثنين */
+    fun cycleLang() {
+        val all = Prefs.Lang.values()
+        val next = all[(Prefs.lang(this).ordinal + 1) % all.size]
+        Prefs.setLang(this, next)
+        Toast.makeText(this, "لغة الترجمة: ${next.label}", Toast.LENGTH_SHORT).show()
+        if (overlay.isShowingResults) {
+            lastSig = 0
+            scan()
+        }
     }
 
     fun hideAll() {
@@ -131,7 +138,8 @@ class TranslatorAccessibilityService : AccessibilityService() {
         if (fromLive && scanJob?.isActive == true) return
         scanJob?.cancel()
         scanJob = scope.launch {
-            if (!engine.isReady()) {
+            val wantAr = Prefs.wantArabic(this@TranslatorAccessibilityService)
+            if (!engine.isReady(wantAr)) {
                 overlay.showMessage("القواميس غير محمّلة بعد. افتح تطبيق TaoTranslate واضغط «تحميل ودمج القواميس».")
                 return@launch
             }
@@ -150,7 +158,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
                     else overlay.showMessage("لا يوجد نص صيني ظاهر على الشاشة")
                     return@launch
                 }
-                val results = engine.translateAll(blocks.map { it.text })
+                val results = engine.translateAll(blocks.map { it.text }, wantAr)
                 lastResults = blocks.zip(results)
                 overlay.showResults(lastResults)
             } finally {
@@ -201,7 +209,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
                     sink(null, "قاموس CC-CEDICT غير محمّل بعد – حمّله من إعدادات التطبيق")
                     return@launch
                 }
-                sink(Dict.breakdown(text, db, segmenter, engine), null)
+                sink(Dict.breakdown(text, db, segmenter, engine, Prefs.wantArabic(this@TranslatorAccessibilityService)), null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

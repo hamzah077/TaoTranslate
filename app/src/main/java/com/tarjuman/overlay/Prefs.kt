@@ -6,6 +6,9 @@ object Prefs {
     /** من أين نأخذ النص الصيني */
     enum class Source { AUTO, TEXT, OCR }
 
+    /** لغة الترجمة */
+    enum class Lang(val label: String) { AR("العربية"), EN("English"), BOTH("العربية + English") }
+
     private fun sp(c: Context) = c.getSharedPreferences("tarjuman", Context.MODE_PRIVATE)
 
     fun source(c: Context): Source =
@@ -18,6 +21,11 @@ object Prefs {
     fun inPlace(c: Context) = sp(c).getBoolean("in_place", false)
     fun setInPlace(c: Context, v: Boolean) = sp(c).edit().putBoolean("in_place", v).apply()
 
-    fun showEnglish(c: Context) = sp(c).getBoolean("show_en", true)
-    fun setShowEnglish(c: Context, v: Boolean) = sp(c).edit().putBoolean("show_en", v).apply()
+    fun lang(c: Context): Lang =
+        runCatching { Lang.valueOf(sp(c).getString("lang", null) ?: "AR") }.getOrDefault(Lang.AR)
+
+    fun setLang(c: Context, l: Lang) = sp(c).edit().putString("lang", l.name).apply()
+
+    fun wantArabic(c: Context) = lang(c) != Lang.EN
+    fun wantEnglish(c: Context) = lang(c) != Lang.AR
 }

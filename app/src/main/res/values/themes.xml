@@ -4,6 +4,8 @@
     <color name="teal_dark">#FF00695C</color>
     <color name="navy">#FF121826</color>
     <color name="accent">#FFFFB300</color>
+    <color name="ok">#FF2E7D32</color>
+    <color name="bad">#FFC62828</color>
 
     <style name="Theme.Tarjuman" parent="Theme.MaterialComponents.DayNight.DarkActionBar">
         <item name="colorPrimary">@color/teal</item>
@@ -11,13 +13,42 @@
         <item name="colorOnPrimary">#FFFFFFFF</item>
         <item name="colorSecondary">@color/accent</item>
         <item name="colorOnSecondary">#FF000000</item>
+        <item name="textAppearanceButton">@style/TextAppearance.Tao.Button</item>
     </style>
 
-    <style name="SectionTitle">
+    <!-- أزرار بدون أحرف كبيرة -->
+    <style name="TextAppearance.Tao.Button" parent="TextAppearance.MaterialComponents.Button">
+        <item name="android:textAllCaps">false</item>
+        <item name="textAllCaps">false</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+
+    <style name="Card" parent="Widget.MaterialComponents.CardView">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginBottom">12dp</item>
+        <item name="cardCornerRadius">16dp</item>
+        <item name="cardElevation">0dp</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="strokeColor">#22888888</item>
+        <item name="contentPadding">16dp</item>
+    </style>
+
+    <style name="CardTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
         <item name="android:textSize">17sp</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:layout_marginTop">20dp</item>
-        <item name="android:layout_marginBottom">6dp</item>
         <item name="android:textColor">@color/teal</item>
+        <item name="android:layout_marginBottom">8dp</item>
+    </style>
+
+    <style name="Hint">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:alpha">0.7</item>
+        <item name="android:layout_marginTop">6dp</item>
     </style>
 </resources>

@@ -196,7 +196,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
         }
         item(if (live) "⏸ إيقاف الترجمة المباشرة" else "⚡ ترجمة مباشرة تلقائية") { svc.toggleLive() }
         item(if (Prefs.inPlace(svc)) "📋 عرض كقائمة" else "🔲 عرض فوق النص") { svc.toggleDisplayMode() }
-        item(if (Prefs.showEnglish(svc)) "إخفاء الإنجليزية" else "إظهار الإنجليزية") { svc.toggleEnglish() }
+        item("🌐 لغة الترجمة: ${Prefs.lang(svc).label}") { svc.cycleLang() }
         item("⚙ الإعدادات والقواميس") { svc.openApp() }
         item("✕ إغلاق الفقاعة") { svc.disableSelfSafely() }
 
@@ -333,7 +333,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
     }
 
     fun clearInPlace() {
-        inPlace?.setItems(emptyList(), Prefs.showEnglish(svc))
+        inPlace?.setItems(emptyList(), Prefs.wantEnglish(svc), Prefs.wantArabic(svc))
     }
 
     private fun removeInPlace() {
@@ -362,10 +362,11 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
     }
 
     fun showResults(items: List<Pair<TextBlock, TranslationEngine.Result>>) {
-        val english = Prefs.showEnglish(svc)
+        val english = Prefs.wantEnglish(svc)
+        val arabic = Prefs.wantArabic(svc)
         if (Prefs.inPlace(svc)) {
             removePanel()
-            ensureInPlace().setItems(items, english)
+            ensureInPlace().setItems(items, english, arabic)
             return
         }
         removeInPlace()
@@ -374,7 +375,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
         l.removeAllViews()
         status?.text = if (items.isEmpty()) "لا يوجد نص صيني ظاهر على الشاشة"
         else "${items.size} نص • اضغط على أي نص لمعاني الكلمات • ضغطة مطوّلة للنسخ"
-        for ((_, r) in items) l.addView(itemView(r, english))
+        for ((_, r) in items) l.addView(itemView(r, english, arabic))
     }
 
     private fun label(text: String, color: Int, size: Float, rtl: Boolean, bold: Boolean = false) =
@@ -388,7 +389,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
             setTextIsSelectable(false)
         }
 
-    private fun itemView(r: TranslationEngine.Result, english: Boolean): View {
+    private fun itemView(r: TranslationEngine.Result, english: Boolean, arabic: Boolean): View {
         val box = LinearLayout(svc).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(8))
@@ -398,8 +399,9 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
             ).apply { bottomMargin = dp(6) }
         }
         box.addView(label(r.source, 0xFFB0BEC5.toInt(), 13f, rtl = false))
-        if (english && r.english.isNotBlank()) box.addView(label(r.english, 0xFFB2DFDB.toInt(), 14f, rtl = false))
-        if (r.arabic.isNotBlank()) box.addView(label(r.arabic, Color.WHITE, 17f, rtl = true, bold = true))
+        if (english && arabic && r.english.isNotBlank()) box.addView(label(r.english, 0xFFB2DFDB.toInt(), 14f, rtl = false))
+        if (arabic && r.arabic.isNotBlank()) box.addView(label(r.arabic, Color.WHITE, 17f, rtl = true, bold = true))
+        if (!arabic && r.english.isNotBlank()) box.addView(label(r.english, Color.WHITE, 17f, rtl = false, bold = true))
         r.error?.let { box.addView(label("⚠ $it", 0xFFFF8A80.toInt(), 12f, rtl = true)) }
 
         val details = LinearLayout(svc).apply {
@@ -442,8 +444,8 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
                 ).apply { topMargin = dp(4) }
             }
             row.addView(label("${w.word}   ${w.pinyin}", 0xFFFFD54F.toInt(), 15f, rtl = false, bold = true))
-            if (w.english.isNotBlank()) row.addView(label(w.english, 0xFFB2DFDB.toInt(), 12f, rtl = false))
-            row.addView(label(w.arabic.ifBlank { "—" }, Color.WHITE, 14f, rtl = true))
+            if (Prefs.wantEnglish(svc) && w.english.isNotBlank()) row.addView(label(w.english, 0xFFB2DFDB.toInt(), 12f, rtl = false))
+            if (Prefs.wantArabic(svc)) row.addView(label(w.arabic.ifBlank { "—" }, Color.WHITE, 14f, rtl = true))
             container.addView(row)
         }
     }

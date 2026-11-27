@@ -15,9 +15,11 @@ object DictionaryManager {
         TranslateLanguage.ARABIC to "العربية"
     )
 
-    suspend fun modelsReady(): Boolean {
+    suspend fun modelsReady(needArabic: Boolean = true): Boolean {
         val mgr = RemoteModelManager.getInstance()
-        for (lang in listOf(TranslateLanguage.CHINESE, TranslateLanguage.ARABIC)) {
+        val langs = if (needArabic) listOf(TranslateLanguage.CHINESE, TranslateLanguage.ARABIC)
+        else listOf(TranslateLanguage.CHINESE)
+        for (lang in langs) {
             val ok = mgr.isModelDownloaded(TranslateRemoteModel.Builder(lang).build()).await()
             if (ok != true) return false
         }

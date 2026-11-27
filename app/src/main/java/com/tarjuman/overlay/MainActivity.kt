@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import com.google.android.material.button.MaterialButtonToggleGroup
 import com.tarjuman.overlay.dict.Dict
 import com.tarjuman.overlay.dict.DictionaryDb
 import com.tarjuman.overlay.dict.DictionaryManager
@@ -37,8 +38,13 @@ import java.text.NumberFormat
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var tvReady: TextView
     private lateinit var tvService: TextView
+    private lateinit var tvRestricted: TextView
+    private lateinit var btnEnableService: Button
+    private lateinit var btnAppInfo: Button
     private lateinit var tvDict: TextView
+    private lateinit var btnDownload: Button
     private lateinit var tvProgress: TextView
     private lateinit var progress: ProgressBar
     private lateinit var btnCancel: Button
@@ -65,30 +71,33 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        tvReady = findViewById(R.id.tvReady)
         tvService = findViewById(R.id.tvService)
+        tvRestricted = findViewById(R.id.tvRestricted)
+        btnEnableService = findViewById(R.id.btnEnableService)
+        btnAppInfo = findViewById(R.id.btnAppInfo)
         tvDict = findViewById(R.id.tvDict)
+        btnDownload = findViewById(R.id.btnDownload)
         tvProgress = findViewById(R.id.tvProgress)
         progress = findViewById(R.id.progress)
         btnCancel = findViewById(R.id.btnCancel)
         cbMerge = findViewById(R.id.cbMerge)
         tvTest = findViewById(R.id.tvTest)
 
-        findViewById<Button>(R.id.btnEnableService).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-        findViewById<Button>(R.id.btnAppInfo).setOnClickListener {
+        btnEnableService.setOnClickListener { openServiceToggle() }
+        btnAppInfo.setOnClickListener {
             startActivity(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
             )
         }
-        findViewById<Button>(R.id.btnDownload).setOnClickListener { startSetup(null) }
+        btnDownload.setOnClickListener { startSetup(null) }
         findViewById<Button>(R.id.btnImport).setOnClickListener { pickFile.launch(arrayOf("*/*")) }
         btnCancel.setOnClickListener { DictionarySetupWorker.cancel(this) }
-
         findViewById<Button>(R.id.btnOpenTaobao).setOnClickListener { openTaobao() }
-
-        setupSettings()
         findViewById<Button>(R.id.btnTest).setOnClickListener { runTest() }
+
+        setupLanguage()
+        setupSettings()
 
         WorkManager.getInstance(this)
             .getWorkInfosForUniqueWorkLiveData(DictionarySetupWorker.UNIQUE)
@@ -104,6 +113,64 @@ class MainActivity : AppCompatActivity() {
         testEngine?.close()
         super.onDestroy()
     }
+
+    // ───────────────────────── تفعيل الخدمة مباشرة ─────────────────────────
+
+    /**
+     * يفتح صفحة TaoTranslate نفسها داخل إمكانية الوصول (مفتاح التشغيل مباشرة).
+     * يعمل على سامسونج وأغلب أجهزة أندرويد 11+؛ وإذا ما توفّرت نفتح القائمة مع تمييز التطبيق.
+     */
+    private fun openServiceToggle() {
+        val cn = ComponentName(this, TranslatorAccessibilityService::class.java).flattenToString()
+        val direct = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+            .putExtra(Intent.EXTRA_COMPONENT_NAME, cn)
+        val highlighted = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            .putExtra(":settings:fragment_args_key", cn)
+            .putExtra(":settings:show_fragment_args", Bundle().apply {
+                putString(":settings:fragment_args_key", cn)
+            })
+        val plain = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+
+        for ((intent, hint) in listOf(
+            direct to "شغّل مفتاح TaoTranslate ثم اضغط «سماح»",
+            highlighted to "اضغط «التطبيقات المثبتة» ثم TaoTranslate وشغّله",
+            plain to "اضغط «التطبيقات المثبتة» ثم TaoTranslate وشغّله"
+        )) {
+            try {
+                startActivity(intent)
+                Toast.makeText(this, hint, Toast.LENGTH_LONG).show()
+                return
+            } catch (_: Exception) {
+                // نجرّب الطريقة التالية
+            }
+        }
+    }
+
+    private fun isServiceEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val me = ComponentName(this, TranslatorAccessibilityService::class.java)
+        return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
+    }
+
+    private fun openTaobao() {
+        if (!isServiceEnabled()) {
+            Toast.makeText(this, "فعّل الخدمة أولاً (الخطوة ٢)", Toast.LENGTH_LONG).show()
+            return
+        }
+        val launch = packageManager.getLaunchIntentForPackage(Taobao.TAOBAO_PACKAGE)
+        if (launch != null) {
+            startActivity(launch)
+        } else {
+            Toast.makeText(this, "تطبيق تاوباو غير مثبت", Toast.LENGTH_LONG).show()
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${Taobao.TAOBAO_PACKAGE}")))
+            }
+        }
+    }
+
+    // ───────────────────────── القواميس ─────────────────────────
 
     private fun startSetup(file: Uri?) {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -122,63 +189,87 @@ class MainActivity : AppCompatActivity() {
                 val stage = info.progress.getString(DictionarySetupWorker.KEY_STAGE) ?: "بانتظار البدء…"
                 val pct = info.progress.getInt(DictionarySetupWorker.KEY_PCT, -1)
                 progress.visibility = View.VISIBLE
-                progress.isIndeterminate = pct < 0
-                if (pct >= 0) progress.progress = pct
+                progress.isIndeterminate = pct <= 0
+                if (pct > 0) progress.progress = pct
                 tvProgress.text = stage
                 btnCancel.visibility = View.VISIBLE
+                btnDownload.isEnabled = false
             }
             WorkInfo.State.SUCCEEDED -> {
-                progress.visibility = View.GONE
-                btnCancel.visibility = View.GONE
-                tvProgress.text = "✓ تم تحميل ودمج القواميس"
-                refreshStatus()
+                endWork("✓ تم تحميل القواميس")
             }
             WorkInfo.State.FAILED -> {
-                progress.visibility = View.GONE
-                btnCancel.visibility = View.GONE
                 val err = info.outputData.getString(DictionarySetupWorker.KEY_ERROR) ?: "خطأ غير معروف"
-                tvProgress.text = "✗ فشل: $err\nتأكد من الإنترنت ثم أعد المحاولة، أو استورد ملف القاموس يدوياً."
-                refreshStatus()
+                endWork("✗ فشل: $err\nتأكد من الإنترنت وأعد المحاولة.")
             }
-            WorkInfo.State.CANCELLED -> {
-                progress.visibility = View.GONE
-                btnCancel.visibility = View.GONE
-                tvProgress.text = "أُلغي التحميل"
-                refreshStatus()
+            WorkInfo.State.CANCELLED -> endWork("أُلغي التحميل")
+        }
+    }
+
+    private fun endWork(msg: String) {
+        progress.visibility = View.GONE
+        btnCancel.visibility = View.GONE
+        btnDownload.isEnabled = true
+        tvProgress.text = msg
+        refreshStatus()
+    }
+
+    // ───────────────────────── الحالة ─────────────────────────
+
+    private fun refreshStatus() {
+        val serviceOn = isServiceEnabled()
+        tvService.text = if (serviceOn) "✅ الخدمة مفعّلة – الفقاعة 译 تظهر فوق التطبيقات"
+        else "⭕ الخدمة غير مفعّلة"
+        btnEnableService.text = if (serviceOn) "إعدادات الخدمة" else "تفعيل الخدمة"
+        tvRestricted.visibility = if (serviceOn) View.GONE else View.VISIBLE
+        btnAppInfo.visibility = if (serviceOn) View.GONE else View.VISIBLE
+
+        lifecycleScope.launch {
+            val needAr = Prefs.wantArabic(this@MainActivity)
+            val modelsOk = runCatching { DictionaryManager.modelsReady(needAr) }.getOrDefault(false)
+            val (count, merged) = withContext(Dispatchers.IO) { db.entryCount() to db.mergedCount() }
+            tvDict.text = buildString {
+                append(if (modelsOk) "✅" else "⭕")
+                append(" نماذج الترجمة (صيني / إنجليزي / عربي)\n")
+                append(if (count > 0) "✅" else "⭕")
+                append(" قاموس الكلمات الصيني")
+                if (count > 0) append(" – ${nf.format(count)} كلمة")
+                if (count > 0 && merged > 0) append("\n     العربي المدموج: ${nf.format(merged)}")
+            }
+            btnDownload.text = if (modelsOk && count > 0) "إعادة تحميل القواميس" else "تحميل القواميس"
+
+            tvReady.text = when {
+                modelsOk && serviceOn ->
+                    "✅ جاهز! افتح تاوباو واضغط الفقاعة 译 على أي صفحة.\nضغطة مطوّلة على الفقاعة = ترجمة مباشرة وخيارات."
+                !modelsOk && !serviceOn -> "أكمل الخطوتين تحت: حمّل القواميس، ثم فعّل الخدمة."
+                !modelsOk -> "باقي خطوة: حمّل القواميس (الخطوة ١)."
+                else -> "باقي خطوة: فعّل الخدمة (الخطوة ٢)."
             }
         }
     }
 
-    private fun isServiceEnabled(): Boolean {
-        val enabled = Settings.Secure.getString(
-            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        val me = ComponentName(this, TranslatorAccessibilityService::class.java)
-        return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
-    }
+    // ───────────────────────── اللغة والإعدادات ─────────────────────────
 
-    private fun refreshStatus() {
-        tvService.text = if (isServiceEnabled())
-            "✓ الخدمة مفعّلة – الفقاعة 译 تظهر فوق التطبيقات"
-        else
-            "✗ الخدمة غير مفعّلة"
-
-        lifecycleScope.launch {
-            val modelsOk = runCatching { DictionaryManager.modelsReady() }.getOrDefault(false)
-            val (count, merged) = withContext(Dispatchers.IO) { db.entryCount() to db.mergedCount() }
-            tvDict.text = buildString {
-                append(if (modelsOk) "✓" else "✗")
-                append(" نماذج الترجمة (صيني / إنجليزي / عربي): ")
-                append(if (modelsOk) "جاهزة" else "غير محمّلة")
-                append('\n')
-                append(if (count > 0) "✓" else "✗")
-                append(" قاموس CC-CEDICT: ")
-                append(if (count > 0) "${nf.format(count)} كلمة" else "غير محمّل")
-                if (count > 0) {
-                    append('\n')
-                    append("• العربي المدموج في القاموس: ${nf.format(merged)} / ${nf.format(count)}")
-                }
+    private fun setupLanguage() {
+        val group = findViewById<MaterialButtonToggleGroup>(R.id.toggleLang)
+        group.check(
+            when (Prefs.lang(this)) {
+                Prefs.Lang.AR -> R.id.btnLangAr
+                Prefs.Lang.EN -> R.id.btnLangEn
+                Prefs.Lang.BOTH -> R.id.btnLangBoth
             }
+        )
+        group.addOnButtonCheckedListener { _, id, checked ->
+            if (!checked) return@addOnButtonCheckedListener
+            Prefs.setLang(
+                this,
+                when (id) {
+                    R.id.btnLangEn -> Prefs.Lang.EN
+                    R.id.btnLangBoth -> Prefs.Lang.BOTH
+                    else -> Prefs.Lang.AR
+                }
+            )
+            refreshStatus()
         }
     }
 
@@ -205,56 +296,40 @@ class MainActivity : AppCompatActivity() {
         val rgDisplay = findViewById<RadioGroup>(R.id.rgDisplay)
         rgDisplay.check(if (Prefs.inPlace(this)) R.id.rbInPlace else R.id.rbList)
         rgDisplay.setOnCheckedChangeListener { _, id -> Prefs.setInPlace(this, id == R.id.rbInPlace) }
-
-        val cbEnglish = findViewById<CheckBox>(R.id.cbEnglish)
-        cbEnglish.isChecked = Prefs.showEnglish(this)
-        cbEnglish.setOnCheckedChangeListener { _, v -> Prefs.setShowEnglish(this, v) }
     }
 
-    private fun openTaobao() {
-        if (!isServiceEnabled()) {
-            Toast.makeText(this, "فعّل خدمة «TaoTranslate» أولاً (القسم ١)", Toast.LENGTH_LONG).show()
-            return
-        }
-        val launch = packageManager.getLaunchIntentForPackage(Taobao.TAOBAO_PACKAGE)
-        if (launch != null) {
-            startActivity(launch)
-        } else {
-            Toast.makeText(this, "تطبيق تاوباو غير مثبت – ثبّته من متجر التطبيقات", Toast.LENGTH_LONG).show()
-            runCatching {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${Taobao.TAOBAO_PACKAGE}")))
-            }
-        }
-    }
+    // ───────────────────────── تجربة ─────────────────────────
 
     private fun runTest() {
         val text = findViewById<EditText>(R.id.etTest).text.toString().trim()
         if (text.isEmpty()) return
         lifecycleScope.launch {
             val eng = testEngine ?: TranslationEngine().also { testEngine = it }
-            if (!eng.isReady()) {
-                tvTest.text = "حمّل القواميس أولاً (القسم ٢)."
+            val wantAr = Prefs.wantArabic(this@MainActivity)
+            val wantEn = Prefs.wantEnglish(this@MainActivity)
+            if (!eng.isReady(wantAr)) {
+                tvTest.text = "حمّل القواميس أولاً (الخطوة ١)."
                 return@launch
             }
             tvTest.text = "…"
-            val r = eng.translate(text)
+            val r = eng.translate(text, wantAr)
             val sb = StringBuilder()
-            sb.append("🇬🇧 ").append(r.english).append("\n\n")
-            sb.append("🇸🇦 ").append(r.arabic)
-            r.error?.let { sb.append("\n⚠ ").append(it) }
+            if (wantAr) sb.append("🇸🇦 ").append(r.arabic).append('\n')
+            if (wantEn) sb.append("🇬🇧 ").append(r.english).append('\n')
+            r.error?.let { sb.append("⚠ ").append(it).append('\n') }
             val count = withContext(Dispatchers.IO) { db.entryCount() }
             if (count > 0) {
-                val words = Dict.breakdown(text, db, Segmenter(db), eng)
+                val words = Dict.breakdown(text, db, Segmenter(db), eng, wantAr)
                 if (words.isNotEmpty()) {
-                    sb.append("\n\n— معاني الكلمات —\n")
+                    sb.append("\n— معاني الكلمات —\n")
                     for (w in words) {
                         sb.append(w.word).append("  ").append(w.pinyin).append('\n')
-                        if (w.english.isNotBlank()) sb.append("   ").append(w.english).append('\n')
-                        if (w.arabic.isNotBlank()) sb.append("   ").append(w.arabic).append('\n')
+                        if (wantAr && w.arabic.isNotBlank()) sb.append("   ").append(w.arabic).append('\n')
+                        if (wantEn && w.english.isNotBlank()) sb.append("   ").append(w.english).append('\n')
                     }
                 }
             }
-            tvTest.text = sb
+            tvTest.text = sb.trim()
             refreshStatus()
         }
     }

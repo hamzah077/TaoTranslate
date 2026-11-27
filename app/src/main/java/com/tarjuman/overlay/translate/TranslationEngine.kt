@@ -41,20 +41,28 @@ class TranslationEngine {
     private val cache = LruCache<String, Result>(1500)
     private val glossCache = LruCache<String, String>(3000)
 
-    @Volatile private var ready = false
+    @Volatile private var readyZh = false
+    @Volatile private var readyAr = false
 
-    suspend fun isReady(): Boolean {
-        if (!ready) ready = DictionaryManager.modelsReady()
-        return ready
+    /** @param needArabic false عند اختيار الإنجليزية فقط (لا نحتاج نموذج العربي) */
+    suspend fun isReady(needArabic: Boolean = true): Boolean {
+        if (needArabic) {
+            if (!readyAr) readyAr = DictionaryManager.modelsReady(true)
+            if (readyAr) readyZh = true
+            return readyAr
+        }
+        if (!readyZh) readyZh = DictionaryManager.modelsReady(false)
+        return readyZh
     }
 
-    suspend fun translate(text: String): Result {
+    suspend fun translate(text: String, wantArabic: Boolean = true): Result {
         val key = text.trim()
-        cache.get(key)?.let { return it }
         Taobao.lookup(key)?.let { return it }
+        val cached = cache.get(key)
+        if (cached != null && (!wantArabic || cached.arabic.isNotBlank() || cached.error != null)) return cached
         return try {
-            val en = zhEn.translate(key).await()
-            val ar = enAr.translate(en).await()
+            val en = cached?.english?.takeIf { it.isNotBlank() } ?: zhEn.translate(key).await()
+            val ar = if (wantArabic) enAr.translate(en).await() else ""
             Result(key, en, ar).also { cache.put(key, it) }
         } catch (e: CancellationException) {
             throw e
@@ -63,9 +71,9 @@ class TranslationEngine {
         }
     }
 
-    suspend fun translateAll(texts: List<String>): List<Result> = coroutineScope {
+    suspend fun translateAll(texts: List<String>, wantArabic: Boolean = true): List<Result> = coroutineScope {
         val sem = Semaphore(4)
-        texts.map { t -> async { sem.withPermit { translate(t) } } }.awaitAll()
+        texts.map { t -> async { sem.withPermit { translate(t, wantArabic) } } }.awaitAll()
     }
 
     suspend fun englishToArabic(text: String): String {

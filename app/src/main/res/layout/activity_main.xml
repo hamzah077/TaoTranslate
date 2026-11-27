@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fillViewport="true">
@@ -8,209 +9,309 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="18dp">
+        android:padding="16dp">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="ترجمة الصينية ← العربية والإنجليزية فوق أي تطبيق"
-            android:textSize="15sp" />
+        <!-- الحالة العامة -->
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Card"
+            app:cardBackgroundColor="@color/teal"
+            app:strokeWidth="0dp">
 
-        <!-- ١) تشغيل الخدمة -->
-        <TextView
-            style="@style/SectionTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="١) تشغيل الترجمة فوق التطبيقات" />
-
-        <TextView
-            android:id="@+id/tvService"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textSize="15sp" />
-
-        <Button
-            android:id="@+id/btnEnableService"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="فتح إعدادات إمكانية الوصول وتفعيل «TaoTranslate»" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="في أندرويد 13 وأحدث: إذا كان الخيار رمادياً ومكتوب «إعداد مقيّد»، افتح معلومات التطبيق ← النقاط الثلاث ⋮ أعلى الشاشة ← «السماح بالإعدادات المقيّدة» ثم ارجع وفعّل الخدمة."
-            android:textSize="13sp" />
-
-        <Button
-            android:id="@+id/btnAppInfo"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="فتح معلومات التطبيق" />
-
-        <!-- ٢) القواميس -->
-        <TextView
-            style="@style/SectionTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="٢) القواميس (صيني + إنجليزي + عربي)" />
-
-        <TextView
-            android:id="@+id/tvDict"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:lineSpacingExtra="4dp"
-            android:textSize="14sp" />
-
-        <CheckBox
-            android:id="@+id/cbMerge"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="دمج عربي كامل لكل كلمات القاموس الآن (يستغرق وقتاً – وإلا يُدمج تدريجياً أثناء الاستخدام)" />
-
-        <Button
-            android:id="@+id/btnDownload"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="تحميل ودمج القواميس" />
-
-        <Button
-            android:id="@+id/btnImport"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="استيراد قاموس CC-CEDICT من ملف (txt / gz / zip)" />
-
-        <ProgressBar
-            android:id="@+id/progress"
-            style="@android:style/Widget.Material.ProgressBar.Horizontal"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:max="100"
-            android:visibility="gone" />
-
-        <TextView
-            android:id="@+id/tvProgress"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textSize="13sp" />
-
-        <Button
-            android:id="@+id/btnCancel"
-            style="@style/Widget.MaterialComponents.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="إلغاء التحميل"
-            android:visibility="gone" />
-
-        <!-- ٣) الإعدادات -->
-        <TextView
-            style="@style/SectionTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="٣) طريقة القراءة" />
-
-        <RadioGroup
-            android:id="@+id/rgSource"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content">
-
-            <RadioButton
-                android:id="@+id/rbAuto"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="تلقائي – يُنصح به (في تاوباو يقرأ نص التطبيق + الكتابة داخل صور المنتجات)" />
+                android:orientation="vertical">
 
-            <RadioButton
-                android:id="@+id/rbText"
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="ترجمة الصيني فوق تاوباو"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvReady"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:lineSpacingExtra="3dp"
+                    android:textColor="#E6FFFFFF"
+                    android:textSize="14sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnOpenTaobao"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    app:backgroundTint="#FFFFFFFF"
+                    android:text="🛒 فتح تاوباو"
+                    android:textColor="@color/teal_dark"
+                    app:cornerRadius="12dp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- لغة الترجمة -->
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="نص التطبيق فقط (الأسرع)" />
+                android:orientation="vertical">
 
-            <RadioButton
-                android:id="@+id/rbOcr"
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="🌐 ترجمة الصيني إلى" />
+
+                <com.google.android.material.button.MaterialButtonToggleGroup
+                    android:id="@+id/toggleLang"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnLangAr"
+                        style="?attr/materialButtonOutlinedStyle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="العربية" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnLangEn"
+                        style="?attr/materialButtonOutlinedStyle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="English" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnLangBoth"
+                        style="?attr/materialButtonOutlinedStyle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="الاثنين" />
+                </com.google.android.material.button.MaterialButtonToggleGroup>
+
+                <TextView
+                    style="@style/Hint"
+                    android:text="تقدر تغيّرها كمان من الفقاعة: ضغطة مطوّلة ← لغة الترجمة" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- الخطوة ١: القواميس -->
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="تصوير الشاشة دائماً OCR (للصور والألعاب – أندرويد 11+)" />
-        </RadioGroup>
+                android:orientation="vertical">
 
-        <TextView
-            style="@style/SectionTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="٤) طريقة العرض" />
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="الخطوة ١ – تحميل القواميس" />
 
-        <RadioGroup
-            android:id="@+id/rgDisplay"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+                <TextView
+                    android:id="@+id/tvDict"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingExtra="4dp"
+                    android:textSize="14sp" />
 
-            <RadioButton
-                android:id="@+id/rbList"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDownload"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="تحميل القواميس"
+                    app:cornerRadius="12dp" />
+
+                <ProgressBar
+                    android:id="@+id/progress"
+                    style="@android:style/Widget.Material.ProgressBar.Horizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:max="100"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/tvProgress"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCancel"
+                    style="@style/Widget.MaterialComponents.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="إلغاء التحميل"
+                    android:visibility="gone" />
+
+                <CheckBox
+                    android:id="@+id/cbMerge"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="دمج كامل للعربي في القاموس الآن (اختياري – ياخذ وقت)"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnImport"
+                    style="@style/Widget.MaterialComponents.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="استيراد القاموس من ملف" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- الخطوة ٢: تفعيل الخدمة -->
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="لوحة قائمة (الأصل + الإنجليزي + العربي + معاني الكلمات)" />
+                android:orientation="vertical">
 
-            <RadioButton
-                android:id="@+id/rbInPlace"
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="الخطوة ٢ – تفعيل الترجمة فوق التطبيقات" />
+
+                <TextView
+                    android:id="@+id/tvService"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textSize="14sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnEnableService"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="تفعيل الخدمة"
+                    app:cornerRadius="12dp" />
+
+                <TextView
+                    android:id="@+id/tvRestricted"
+                    style="@style/Hint"
+                    android:text="إذا كان الزر رمادي أو طلع «إعداد مقيّد»: اضغط «معلومات التطبيق» ← النقاط ⋮ فوق ← «السماح بالإعدادات المقيّدة»، ثم ارجع واضغط «تفعيل الخدمة»." />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAppInfo"
+                    style="@style/Widget.MaterialComponents.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="معلومات التطبيق" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- الإعدادات -->
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="فوق النص مباشرة (العربي مكان الصيني)" />
-        </RadioGroup>
+                android:orientation="vertical">
 
-        <CheckBox
-            android:id="@+id/cbEnglish"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="إظهار الترجمة الإنجليزية مع العربية" />
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="⚙ طريقة العرض" />
 
-        <Button
-            android:id="@+id/btnOpenTaobao"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="🛒 فتح تاوباو والبدء بالترجمة" />
+                <RadioGroup
+                    android:id="@+id/rgDisplay"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
 
-        <!-- ٥) تجربة -->
+                    <RadioButton
+                        android:id="@+id/rbList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="لوحة تحت الشاشة (مع معاني الكلمات)" />
+
+                    <RadioButton
+                        android:id="@+id/rbInPlace"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="فوق النص الصيني مباشرة" />
+                </RadioGroup>
+
+                <TextView
+                    style="@style/CardTitle"
+                    android:layout_marginTop="12dp"
+                    android:text="📖 طريقة القراءة" />
+
+                <RadioGroup
+                    android:id="@+id/rgSource"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <RadioButton
+                        android:id="@+id/rbAuto"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="تلقائي – الأفضل لتاوباو (النص + الصور)" />
+
+                    <RadioButton
+                        android:id="@+id/rbText"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="نص التطبيق فقط (أسرع)" />
+
+                    <RadioButton
+                        android:id="@+id/rbOcr"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="تصوير الشاشة دائماً" />
+                </RadioGroup>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- تجربة -->
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/CardTitle"
+                    android:text="✍ جرّب الترجمة" />
+
+                <EditText
+                    android:id="@+id/etTest"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="اكتب أو الصق نص صيني"
+                    android:inputType="textMultiLine"
+                    android:minLines="2"
+                    android:text="包邮 夏季新款纯棉短袖T恤" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnTest"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="ترجم"
+                    app:cornerRadius="12dp" />
+
+                <TextView
+                    android:id="@+id/tvTest"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:lineSpacingExtra="3dp"
+                    android:textIsSelectable="true"
+                    android:textSize="15sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
         <TextView
-            style="@style/SectionTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="٥) جرّب الترجمة" />
-
-        <EditText
-            android:id="@+id/etTest"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="اكتب أو الصق نصاً صينياً"
-            android:inputType="textMultiLine"
-            android:minLines="2"
-            android:text="你好，欢迎使用屏幕翻译。" />
-
-        <Button
-            android:id="@+id/btnTest"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="ترجم" />
-
-        <TextView
-            android:id="@+id/tvTest"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:lineSpacingExtra="3dp"
-            android:textIsSelectable="true"
-            android:textSize="15sp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:alpha="0.7"
-            android:text="القاموس الصيني: CC-CEDICT (رخصة CC BY-SA 4.0) من MDBG. الترجمة على الجهاز عبر Google ML Kit – بعد تحميل القواميس تعمل بدون إنترنت ولا يُرسل أي نص لأي خادم."
-            android:textSize="12sp" />
+            style="@style/Hint"
+            android:layout_marginBottom="12dp"
+            android:text="القاموس الصيني: CC-CEDICT (CC BY-SA 4.0). الترجمة على الجهاز عبر Google ML Kit – بعد التحميل تشتغل بدون إنترنت." />
     </LinearLayout>
 </ScrollView>

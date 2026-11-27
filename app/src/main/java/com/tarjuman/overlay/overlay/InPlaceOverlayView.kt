@@ -40,11 +40,13 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
     private var data: List<Pair<TextBlock, TranslationEngine.Result>> = emptyList()
     private var items: List<Item> = emptyList()
     private val loc = IntArray(2)
-    var showEnglish = true
+    private var showEnglish = true
+    private var showArabic = true
 
-    fun setItems(newData: List<Pair<TextBlock, TranslationEngine.Result>>, english: Boolean) {
+    fun setItems(newData: List<Pair<TextBlock, TranslationEngine.Result>>, english: Boolean, arabic: Boolean) {
         data = newData
         showEnglish = english
+        showArabic = arabic
         rebuild()
         invalidate()
     }
@@ -61,9 +63,10 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
         val minW = dp(150f)
         val maxW = width - dp(8f)
         items = data.mapNotNull { (b, r) ->
-            val main = r.arabic.ifBlank { r.error ?: return@mapNotNull null }
+            val primary = if (showArabic) r.arabic else r.english
+            val main = primary.ifBlank { r.error ?: return@mapNotNull null }
             val text = SpannableStringBuilder(main)
-            if (showEnglish && r.english.isNotBlank()) {
+            if (showArabic && showEnglish && r.english.isNotBlank()) {
                 val s = text.length
                 text.append('\n').append(r.english)
                 text.setSpan(RelativeSizeSpan(0.8f), s, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

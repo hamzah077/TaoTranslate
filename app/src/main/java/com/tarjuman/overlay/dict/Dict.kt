@@ -28,6 +28,7 @@ object Dict {
         db: DictionaryDb,
         seg: Segmenter,
         engine: TranslationEngine,
+        wantArabic: Boolean = true,
         maxWords: Int = 40
     ): List<WordInfo> {
         val words = withContext(Dispatchers.IO) { seg.segment(text) }
@@ -43,7 +44,7 @@ object Dict {
             }
             val gloss = shortGloss(e.english)
             var ar = e.arabic
-            if (ar.isNullOrBlank()) {
+            if (wantArabic && ar.isNullOrBlank()) {
                 ar = engine.englishToArabic(gloss)
                 if (ar.isNotBlank()) {
                     val id = e.id
