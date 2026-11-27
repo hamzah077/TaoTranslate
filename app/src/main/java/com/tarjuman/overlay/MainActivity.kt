@@ -196,7 +196,7 @@ class MainActivity : AppCompatActivity() {
                 btnDownload.isEnabled = false
             }
             WorkInfo.State.SUCCEEDED -> {
-                endWork("✓ تم تحميل القواميس")
+                endWork(info.outputData.getString(DictionarySetupWorker.KEY_STAGE) ?: "✓ تم تحميل القواميس")
             }
             WorkInfo.State.FAILED -> {
                 val err = info.outputData.getString(DictionarySetupWorker.KEY_ERROR) ?: "خطأ غير معروف"

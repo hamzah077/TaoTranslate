@@ -66,15 +66,10 @@ class DictionarySetupWorker(ctx: Context, params: WorkerParameters) : CoroutineW
         val uri = inputData.getString(KEY_URI)
         val db = DictionaryDb.get(applicationContext)
         return try {
-            // 1) نماذج الترجمة
-            DictionaryManager.MODELS.forEachIndexed { i, (code, name) ->
-                report("تحميل قاموس/نموذج $name… (${i + 1}/3)", i * 100 / 3)
-                DictionaryManager.downloadModel(code)
-            }
-
-            // 2) CC-CEDICT
-            if (uri != null || withContext(Dispatchers.IO) { db.entryCount() } == 0L) {
-                val stage = if (uri != null) "استيراد القاموس من الملف…" else "تنزيل قاموس الصيني CC-CEDICT…"
+            // 1/3) قاموس الكلمات الصيني CC-CEDICT (تقدّم حقيقي) – فشله لا يوقف باقي التحميل
+            var cedictError: String? = null
+            if (uri != null || withContext(Dispatchers.IO) { db.entryCount() } == 0L) try {
+                val stage = if (uri != null) "١/٣ استيراد القاموس من الملف…" else "١/٣ قاموس الكلمات الصيني…"
                 val pct = AtomicInteger(-1)
                 val job = currentCoroutineContext().job
                 coroutineScope {
@@ -96,13 +91,28 @@ class DictionarySetupWorker(ctx: Context, params: WorkerParameters) : CoroutineW
                         reporter.cancel()
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                cedictError = e.message ?: e.toString()
+            }
+
+            // 2/3 و 3/3) نماذج الترجمة مع متابعة الميجابايت
+            DictionaryManager.MODELS.forEachIndexed { i, (code, name) ->
+                val step = if (i == 0) "٢/٣" else "٣/٣"
+                report("$step نموذج $name… جارٍ التجهيز", -1)
+                DictionaryManager.downloadModel(applicationContext, code) { text, pct ->
+                    report("$step نموذج $name: $text", pct)
+                }
             }
 
             // 3) دمج العربي الكامل (اختياري)
             if (fullMerge) mergeArabic(db)
 
-            report("اكتمل ✓", 100)
-            Result.success(workDataOf(KEY_STAGE to "اكتمل ✓"))
+            val done = if (cedictError == null) "✓ تم تحميل القواميس"
+            else "✓ الترجمة جاهزة، لكن قاموس معاني الكلمات ما تحمّل: $cedictError\nتقدر تعيد المحاولة لاحقاً."
+            report(done, 100)
+            Result.success(workDataOf(KEY_STAGE to done))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
