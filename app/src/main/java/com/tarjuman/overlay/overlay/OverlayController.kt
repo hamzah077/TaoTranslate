@@ -194,8 +194,8 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
                 bottomMargin = dp(6)
             })
         }
-        item(if (live) "⏸ إيقاف الترجمة المباشرة" else "⚡ ترجمة مباشرة تلقائية") { svc.toggleLive() }
-        item(if (Prefs.inPlace(svc)) "📋 عرض كقائمة" else "🔲 عرض فوق النص") { svc.toggleDisplayMode() }
+        item(if (live) "⏸ إيقاف الترجمة المباشرة" else "▶ تشغيل الترجمة المباشرة") { svc.toggleLive() }
+        item(if (Prefs.inPlace(svc)) "📋 عرض كقائمة (مع معاني الكلمات)" else "🔤 عرض فوق النص (مثل قوقل)") { svc.toggleDisplayMode() }
         item("🌐 لغة الترجمة: ${Prefs.lang(svc).label}") { svc.cycleLang() }
         item("⚙ الإعدادات والقواميس") { svc.openApp() }
         item("✕ إغلاق الفقاعة") { svc.disableSelfSafely() }

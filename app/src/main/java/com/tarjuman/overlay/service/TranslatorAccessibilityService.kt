@@ -4,13 +4,17 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Build
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 import com.tarjuman.overlay.MainActivity
 import com.tarjuman.overlay.Prefs
 import com.tarjuman.overlay.capture.NodeTextCollector
+import com.tarjuman.overlay.capture.ColorSampler
 import com.tarjuman.overlay.capture.OcrCapture
+import com.tarjuman.overlay.capture.ScreenCapture
 import com.tarjuman.overlay.capture.TextBlock
 import com.tarjuman.overlay.dict.Cjk
 import com.tarjuman.overlay.dict.Dict
@@ -46,8 +50,11 @@ class TranslatorAccessibilityService : AccessibilityService() {
 
     private var live = false
     private var scanJob: Job? = null
-    private var liveJob: Job? = null
+    private var debounceJob: Job? = null
+    private var pendingFull = false
+    private var firstPendingAt = 0L
     private var lastSig = 0
+    private var lastNodeSig = 0
     private var lastResults: List<Pair<TextBlock, TranslationEngine.Result>> = emptyList()
 
     override fun onServiceConnected() {
@@ -58,18 +65,52 @@ class TranslatorAccessibilityService : AccessibilityService() {
         Toast.makeText(this, "TaoTranslate يعمل – اضغط الفقاعة 译 للترجمة", Toast.LENGTH_SHORT).show()
     }
 
+    /**
+     * الترجمة المباشرة:
+     * - تمرير الصفحة ← تختفي الترجمة فوراً، وترجع تلقائياً بعد ما يوقف التمرير
+     * - صفحة جديدة ← تختفي وتترجم الصفحة الجديدة تلقائياً
+     * - تغيّر بسيط في المحتوى ← نتحقق بسرعة من النص، ونعيد الترجمة فقط لو تغيّر فعلاً
+     */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!live || event == null) return
         if (event.packageName?.toString() == packageName) return
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED && Prefs.inPlace(this)) {
-            overlay.clearInPlace() // لا نترك ترجمات في أماكن قديمة أثناء التمرير
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                hideForMotion()
+                schedule(full = true, delayMs = 450)
+            }
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                hideForMotion()
+                schedule(full = true, delayMs = 700)
+            }
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> schedule(full = false, delayMs = 700)
         }
-        if (liveJob?.isActive == true) return
-        val usesOcr = Prefs.source(this) == Prefs.Source.OCR ||
-            Taobao.isShoppingApp(event.packageName?.toString())
-        val wait = if (usesOcr) 1500L else 700L
-        liveJob = scope.launch {
-            delay(wait)
+    }
+
+    private fun hideForMotion() {
+        scanJob?.cancel()
+        lastSig = 0
+        if (Prefs.inPlace(this)) overlay.clearInPlace()
+    }
+
+    /** ننتظر لين تهدأ الشاشة؛ التمرير ينتظر لين يوقف، والتغيّرات الصغيرة بحد أقصى 3 ثواني */
+    private fun schedule(full: Boolean, delayMs: Long) {
+        if (full) pendingFull = true
+        val now = SystemClock.uptimeMillis()
+        if (debounceJob?.isActive != true) firstPendingAt = now
+        if (!pendingFull && now - firstPendingAt > 3000) return
+        debounceJob?.cancel()
+        debounceJob = scope.launch {
+            delay(delayMs)
+            val f = pendingFull
+            pendingFull = false
+            if (!f && Prefs.source(this@TranslatorAccessibilityService) != Prefs.Source.OCR) {
+                // فحص سريع بدون تصوير: هل تغيّر النص فعلاً؟
+                val sig = NodeTextCollector.collect(this@TranslatorAccessibilityService).hashCode()
+                if (sig == lastNodeSig) return@launch
+            } else if (!f) {
+                return@launch
+            }
             scan(fromLive = true)
         }
     }
@@ -78,8 +119,15 @@ class TranslatorAccessibilityService : AccessibilityService() {
 
     // ───────────────────────── أوامر من الواجهة ─────────────────────────
 
+    /** وضع «فوق النص»: ضغطة = تشغيل/إيقاف الترجمة المباشرة. وضع القائمة: إظهار/إخفاء */
     fun onBubbleTap() {
-        if (overlay.isShowingResults) hideAll() else scan()
+        if (Prefs.inPlace(this)) {
+            toggleLive()
+        } else if (overlay.isShowingResults) {
+            hideAll()
+        } else {
+            scan()
+        }
     }
 
     fun toggleLive() {
@@ -89,13 +137,17 @@ class TranslatorAccessibilityService : AccessibilityService() {
             lastSig = 0
             scan()
         } else {
-            liveJob?.cancel()
+            debounceJob?.cancel()
+            scanJob?.cancel()
+            overlay.hideResults()
+            overlay.setBusy(false)
         }
     }
 
     fun toggleDisplayMode() {
         Prefs.setInPlace(this, !Prefs.inPlace(this))
-        if (lastResults.isNotEmpty()) overlay.showResults(lastResults) else scan()
+        lastSig = 0
+        scan()
     }
 
     /** العربية ← English ← الاثنين */
@@ -104,7 +156,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
         val next = all[(Prefs.lang(this).ordinal + 1) % all.size]
         Prefs.setLang(this, next)
         Toast.makeText(this, "لغة الترجمة: ${next.label}", Toast.LENGTH_SHORT).show()
-        if (overlay.isShowingResults) {
+        if (overlay.isShowingResults || live) {
             lastSig = 0
             scan()
         }
@@ -143,18 +195,20 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 overlay.showMessage("وضع «بدون إنترنت» مفعّل لكن نماذج الترجمة غير محمّلة. افتح TaoTranslate وحمّلها أو ألغِ الوضع.")
                 return@launch
             }
-            if (!fromLive) {
-                overlay.setBusy(true)
-                overlay.showLoading()
-            }
+            overlay.setBusy(true)
+            if (!fromLive) overlay.showLoading()
             try {
                 val blocks = collectBlocks()
                 val sig = blocks.hashCode()
-                if (fromLive && sig == lastSig) return@launch
+                if (fromLive && sig == lastSig) {
+                    // نفس النص: نعيد رسم الترجمة (ربما أخفيناها وقت التصوير)
+                    if (Prefs.inPlace(this@TranslatorAccessibilityService)) overlay.showResults(lastResults)
+                    return@launch
+                }
                 lastSig = sig
                 if (blocks.isEmpty()) {
                     lastResults = emptyList()
-                    if (fromLive) overlay.showResults(emptyList())
+                    if (fromLive || Prefs.inPlace(this@TranslatorAccessibilityService)) overlay.showResults(emptyList())
                     else overlay.showMessage("لا يوجد نص صيني ظاهر على الشاشة")
                     return@launch
                 }
@@ -169,20 +223,24 @@ class TranslatorAccessibilityService : AccessibilityService() {
 
     private suspend fun collectBlocks(): List<TextBlock> {
         val src = Prefs.source(this)
+        val inPlace = Prefs.inPlace(this)
         var blocks: List<TextBlock> =
             if (src != Prefs.Source.OCR) NodeTextCollector.collect(this) else emptyList()
+        lastNodeSig = blocks.hashCode()
 
         // في تاوباو وتطبيقات التسوق: نقرأ نص التطبيق + الكتابة داخل صور المنتجات معاً
         val hybrid = src == Prefs.Source.AUTO &&
             Taobao.isShoppingApp(NodeTextCollector.activePackage(this))
         val needOcr = src == Prefs.Source.OCR || hybrid ||
             (src == Prefs.Source.AUTO && blocks.sumOf { Cjk.hanCount(it.text) } < 2)
-        if (needOcr && Build.VERSION.SDK_INT >= 30) {
+
+        // لقطة الشاشة نحتاجها للصور (OCR) ولمطابقة الألوان في وضع «فوق النص»
+        if ((needOcr || inPlace) && Build.VERSION.SDK_INT >= 30) {
+            var shot: Bitmap? = null
             overlay.setHiddenForCapture(true)
             try {
-                delay(150)
-                val ocr = OcrCapture.capture(this)
-                blocks = if (hybrid) NodeTextCollector.merge(blocks, ocr) else ocr
+                delay(120)
+                shot = ScreenCapture.take(this)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -190,7 +248,23 @@ class TranslatorAccessibilityService : AccessibilityService() {
                     Toast.makeText(this, e.message ?: "تعذّر تصوير الشاشة", Toast.LENGTH_SHORT).show()
                 }
             } finally {
+                if (inPlace) overlay.clearInPlace()
                 overlay.setHiddenForCapture(false)
+            }
+            if (shot != null) {
+                try {
+                    if (needOcr) {
+                        val ocr = OcrCapture.recognize(shot)
+                        blocks = if (src == Prefs.Source.OCR || blocks.isEmpty()) ocr
+                        else NodeTextCollector.merge(blocks, ocr)
+                    }
+                    if (inPlace) ColorSampler.apply(blocks, shot)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                } finally {
+                    shot.recycle()
+                }
             }
         } else if (needOcr && src == Prefs.Source.OCR) {
             Toast.makeText(this, "قراءة الصور (OCR) تحتاج أندرويد 11 أو أحدث", Toast.LENGTH_SHORT).show()

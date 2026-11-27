@@ -235,17 +235,17 @@
                     android:layout_height="wrap_content">
 
                     <RadioButton
+                        android:id="@+id/rbInPlace"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="فوق النص مثل ترجمة قوقل (مباشر – يختفي وقت التمرير ويرجع لما توقف)" />
+                                    <RadioButton
                         android:id="@+id/rbList"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="لوحة تحت الشاشة (مع معاني الكلمات)" />
 
-                    <RadioButton
-                        android:id="@+id/rbInPlace"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="فوق النص الصيني مباشرة" />
-                </RadioGroup>
+</RadioGroup>
 
                 <TextView
                     style="@style/CardTitle"

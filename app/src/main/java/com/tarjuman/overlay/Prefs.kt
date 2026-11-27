@@ -18,7 +18,7 @@ object Prefs {
     fun setSource(c: Context, s: Source) = sp(c).edit().putString("source", s.name).apply()
 
     /** true = عرض الترجمة فوق النص الأصلي مباشرة، false = لوحة قائمة */
-    fun inPlace(c: Context) = sp(c).getBoolean("in_place", false)
+    fun inPlace(c: Context) = sp(c).getBoolean("in_place", true)
     fun setInPlace(c: Context, v: Boolean) = sp(c).edit().putBoolean("in_place", v).apply()
 
     fun lang(c: Context): Lang =

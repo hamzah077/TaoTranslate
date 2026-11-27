@@ -2,6 +2,7 @@ package com.tarjuman.overlay.capture
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Rect
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
@@ -17,7 +18,11 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** نص صيني ظاهر على الشاشة مع مكانه */
-data class TextBlock(val text: String, val bounds: Rect)
+data class TextBlock(val text: String, val bounds: Rect) {
+    /** لون الخلفية ولون الخط الأصليين (من لقطة الشاشة) – خارج equals عمداً */
+    var bg: Int = Color.TRANSPARENT
+    var fg: Int = Color.WHITE
+}
 
 /** يقرأ النص مباشرة من عناصر التطبيق المفتوح (سريع ودقيق) */
 object NodeTextCollector {
@@ -89,15 +94,10 @@ object NodeTextCollector {
     }
 }
 
-/** يصوّر الشاشة ويقرأ الصيني منها (للصور والألعاب والفيديو) – أندرويد 11+ */
+/** لقطة شاشة كاملة (أندرويد 11+) */
 @RequiresApi(30)
-object OcrCapture {
-
-    private val recognizer by lazy {
-        TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
-    }
-
-    suspend fun capture(service: AccessibilityService): List<TextBlock> {
+object ScreenCapture {
+    suspend fun take(service: AccessibilityService): Bitmap {
         val shot = suspendCancellableCoroutine<AccessibilityService.ScreenshotResult> { cont ->
             service.takeScreenshot(
                 Display.DEFAULT_DISPLAY,
@@ -114,22 +114,29 @@ object OcrCapture {
             )
         }
         val buffer = shot.hardwareBuffer
-        val bitmap: Bitmap = try {
+        try {
             val hw = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace)
                 ?: throw IllegalStateException("تعذّر قراءة لقطة الشاشة")
-            hw.copy(Bitmap.Config.ARGB_8888, false).also { hw.recycle() }
+            return hw.copy(Bitmap.Config.ARGB_8888, false).also { hw.recycle() }
         } finally {
             buffer.close()
         }
-        try {
-            val result = recognizer.process(InputImage.fromBitmap(bitmap, 0)).await()
-            return result.textBlocks.mapNotNull { b ->
-                val box = b.boundingBox ?: return@mapNotNull null
-                val text = joinLines(b.lines.map { it.text })
-                if (Cjk.containsHan(text)) TextBlock(text, box) else null
-            }
-        } finally {
-            bitmap.recycle()
+    }
+}
+
+/** قراءة الصيني من صورة الشاشة (OCR) */
+object OcrCapture {
+
+    private val recognizer by lazy {
+        TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+    }
+
+    suspend fun recognize(bitmap: Bitmap): List<TextBlock> {
+        val result = recognizer.process(InputImage.fromBitmap(bitmap, 0)).await()
+        return result.textBlocks.mapNotNull { b ->
+            val box = b.boundingBox ?: return@mapNotNull null
+            val text = joinLines(b.lines.map { it.text })
+            if (Cjk.containsHan(text)) TextBlock(text, box) else null
         }
     }
 
@@ -145,5 +152,77 @@ object OcrCapture {
             sb.append(l)
         }
         return sb.toString()
+    }
+}
+
+/**
+ * مثل ترجمة قوقل: نأخذ لون الخلفية حول النص (الأكثر تكراراً على حواف المربع)
+ * ولون الخط (البكسلات الأبعد عن لون الخلفية) حتى نرسم العربي بنفس الشكل.
+ */
+object ColorSampler {
+
+    fun apply(blocks: List<TextBlock>, bmp: Bitmap) {
+        for (b in blocks) {
+            val r = Rect(b.bounds)
+            if (!r.intersect(0, 0, bmp.width, bmp.height) || r.width() < 3 || r.height() < 3) continue
+            val bg = background(bmp, r)
+            b.bg = bg
+            b.fg = foreground(bmp, r, bg)
+        }
+    }
+
+    private fun background(bmp: Bitmap, r: Rect): Int {
+        val counts = HashMap<Int, IntArray>() // مفتاح مُكمّم ← [عدد، مجموع أحمر، أخضر، أزرق]
+        fun add(x: Int, y: Int) {
+            val c = bmp.getPixel(x, y)
+            val key = c and 0xF0F0F0
+            val a = counts.getOrPut(key) { IntArray(4) }
+            a[0]++; a[1] += Color.red(c); a[2] += Color.green(c); a[3] += Color.blue(c)
+        }
+        val stepX = maxOf(1, r.width() / 40)
+        val stepY = maxOf(1, r.height() / 12)
+        val top = r.top + 1
+        val bottom = r.bottom - 2
+        val left = r.left + 1
+        val right = r.right - 2
+        var x = r.left
+        while (x < r.right) { add(x, top); add(x, bottom); x += stepX }
+        var y = r.top
+        while (y < r.bottom) { add(left, y); add(right, y); y += stepY }
+        val best = counts.values.maxByOrNull { it[0] } ?: return Color.WHITE
+        return Color.rgb(best[1] / best[0], best[2] / best[0], best[3] / best[0])
+    }
+
+    private fun foreground(bmp: Bitmap, r: Rect, bg: Int): Int {
+        var n = 0
+        var sr = 0; var sg = 0; var sb = 0
+        val stepX = maxOf(1, r.width() / 48)
+        val stepY = maxOf(1, r.height() / 16)
+        var y = r.top + 1
+        while (y < r.bottom - 1) {
+            var x = r.left + 1
+            while (x < r.right - 1) {
+                val c = bmp.getPixel(x, y)
+                if (dist(c, bg) > 110) {
+                    n++; sr += Color.red(c); sg += Color.green(c); sb += Color.blue(c)
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        val fg = if (n > 0) Color.rgb(sr / n, sg / n, sb / n) else Color.TRANSPARENT
+        return if (n == 0 || dist(fg, bg) < 120) contrastOf(bg) else fg
+    }
+
+    private fun dist(a: Int, b: Int): Int {
+        val dr = Color.red(a) - Color.red(b)
+        val dg = Color.green(a) - Color.green(b)
+        val db = Color.blue(a) - Color.blue(b)
+        return kotlin.math.sqrt((dr * dr + dg * dg + db * db).toDouble()).toInt()
+    }
+
+    private fun contrastOf(bg: Int): Int {
+        val lum = 0.299 * Color.red(bg) + 0.587 * Color.green(bg) + 0.114 * Color.blue(bg)
+        return if (lum > 150) 0xFF202020.toInt() else Color.WHITE
     }
 }
