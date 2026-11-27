@@ -22,6 +22,10 @@ data class TextBlock(val text: String, val bounds: Rect) {
     /** لون الخلفية ولون الخط الأصليين (من لقطة الشاشة) – خارج equals عمداً */
     var bg: Int = Color.TRANSPARENT
     var fg: Int = Color.WHITE
+    /** صورة مصغّرة ومموّهة لما خلف النص – تُرسم مكبّرة فتطلع خلفية بلر */
+    var blur: Bitmap? = null
+    /** المنطقة اللي تغطيها صورة البلر على الشاشة */
+    var blurRect: Rect? = null
 }
 
 /** يقرأ النص مباشرة من عناصر التطبيق المفتوح (سريع ودقيق) */
@@ -168,7 +172,53 @@ object ColorSampler {
             val bg = background(bmp, r)
             b.bg = bg
             b.fg = foreground(bmp, r, bg)
+            b.blurRect = blurRectFor(bmp, r)
+            b.blur = b.blurRect?.let { blurPatch(bmp, it) }
         }
+    }
+
+    /** نقص المنطقة (مع هامش) ونصغّرها جداً ثم نموّهها؛ رسمها مكبّرة يعطي بلر ناعم وسريع */
+    private fun blurRectFor(bmp: Bitmap, box: Rect): Rect? {
+        val m = maxOf(4, box.height() / 3)
+        val r = Rect(box.left - m, box.top - m, box.right + m, box.bottom + m)
+        return if (r.intersect(0, 0, bmp.width, bmp.height) && r.width() > 2 && r.height() > 2) r else null
+    }
+
+    private fun blurPatch(bmp: Bitmap, r: Rect): Bitmap? = try {
+        val w = maxOf(2, r.width() / 12)
+        val h = maxOf(2, r.height() / 12)
+        val crop = Bitmap.createBitmap(bmp, r.left, r.top, r.width(), r.height())
+        val small = Bitmap.createScaledBitmap(crop, w, h, true)
+        if (small !== crop && crop !== bmp) crop.recycle()
+        boxBlur(small)
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun boxBlur(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        val px = IntArray(w * h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
+        val tmp = IntArray(w * h)
+        repeat(2) {
+            for (y in 0 until h) for (x in 0 until w) {
+                var r = 0; var g = 0; var b = 0; var n = 0
+                for (dy in -1..1) for (dx in -1..1) {
+                    val xx = x + dx; val yy = y + dy
+                    if (xx in 0 until w && yy in 0 until h) {
+                        val c = px[yy * w + xx]
+                        r += Color.red(c); g += Color.green(c); b += Color.blue(c); n++
+                    }
+                }
+                tmp[y * w + x] = Color.rgb(r / n, g / n, b / n)
+            }
+            System.arraycopy(tmp, 0, px, 0, px.size)
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(px, 0, w, 0, 0, w, h)
+        if (out !== src) src.recycle()
+        return out
     }
 
     private fun background(bmp: Bitmap, r: Rect): Int {

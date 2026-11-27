@@ -7,15 +7,18 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.tarjuman.overlay.Prefs
+import com.tarjuman.overlay.dict.DictionaryDb
 import com.tarjuman.overlay.dict.DictionaryManager
 import com.tarjuman.overlay.dict.Taobao
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 /**
  * محرك الترجمة:
@@ -26,6 +29,7 @@ import kotlinx.coroutines.tasks.await
 class TranslationEngine(context: Context) {
 
     private val ctx = context.applicationContext
+    private val db = DictionaryDb.get(ctx)
 
     data class Result(
         val source: String,
@@ -72,7 +76,7 @@ class TranslationEngine(context: Context) {
         val key = text.trim()
         Taobao.lookup(key)?.let { return it }
         val wantEnglish = Prefs.wantEnglish(ctx) || !wantArabic
-        val cacheKey = "$wantArabic|$wantEnglish|$key"
+        val cacheKey = ck(key, wantArabic, wantEnglish)
         cache.get(cacheKey)?.let { return it }
 
         var onlineError: String? = null
@@ -106,9 +110,67 @@ class TranslationEngine(context: Context) {
         }
     }
 
-    suspend fun translateAll(texts: List<String>, wantArabic: Boolean = true): List<Result> = coroutineScope {
-        val sem = Semaphore(4)
-        texts.map { t -> async { sem.withPermit { translate(t, wantArabic) } } }.awaitAll()
+    private fun ck(text: String, ar: Boolean, en: Boolean) = "$ar|$en|$text"
+
+    /**
+     * ترجمة كل نصوص الشاشة بأسرع طريقة:
+     * مصطلحات تاوباو ← ذاكرة الجهاز (فورية) ← طلب أونلاين واحد لكل الباقي ← نص بنص كحل أخير
+     */
+    suspend fun translateAll(texts: List<String>, wantArabic: Boolean = true): List<Result> {
+        val wantEnglish = Prefs.wantEnglish(ctx) || !wantArabic
+        val keys = texts.map { it.trim() }
+        val out = arrayOfNulls<Result>(keys.size)
+        val missing = ArrayList<Int>()
+        for ((i, k) in keys.withIndex()) {
+            val r = Taobao.lookup(k) ?: cache.get(ck(k, wantArabic, wantEnglish))
+            if (r != null) out[i] = r else missing.add(i)
+        }
+
+        if (missing.isNotEmpty()) {
+            val disk = withContext(Dispatchers.IO) {
+                runCatching { db.cachedTranslations(missing.map { ck(keys[it], wantArabic, wantEnglish) }.distinct()) }
+                    .getOrDefault(emptyMap())
+            }
+            missing.removeAll { i ->
+                val d = disk[ck(keys[i], wantArabic, wantEnglish)] ?: return@removeAll false
+                val r = Result(keys[i], d.first, d.second)
+                out[i] = r
+                cache.put(ck(keys[i], wantArabic, wantEnglish), r)
+                true
+            }
+        }
+
+        if (missing.isNotEmpty() && !Prefs.offlineOnly(ctx)) {
+            val src = missing.map { keys[it] }.distinct()
+            try {
+                val (ar, en) = coroutineScope {
+                    val arD = async { if (wantArabic) OnlineTranslator.translateBatch(src, "zh-CN", "ar") else src.map { "" } }
+                    val enD = async { if (wantEnglish) OnlineTranslator.translateBatch(src, "zh-CN", "en") else src.map { "" } }
+                    arD.await() to enD.await()
+                }
+                val byText = HashMap<String, Result>()
+                val save = ArrayList<Triple<String, String, String>>()
+                for (j in src.indices) {
+                    val r = Result(src[j], en[j], ar[j])
+                    byText[src[j]] = r
+                    cache.put(ck(src[j], wantArabic, wantEnglish), r)
+                    save.add(Triple(ck(src[j], wantArabic, wantEnglish), en[j], ar[j]))
+                }
+                for (i in missing) out[i] = byText[keys[i]]
+                missing.clear()
+                withContext(Dispatchers.IO) { runCatching { db.saveTranslations(save) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // نكمل تحت بالترجمة نص بنص (أو على الجهاز)
+            }
+        }
+
+        if (missing.isNotEmpty()) coroutineScope {
+            val sem = Semaphore(4)
+            missing.map { i -> async { sem.withPermit { out[i] = translate(keys[i], wantArabic) } } }.awaitAll()
+        }
+        return out.map { it ?: Result("", "", "", "خطأ في الترجمة") }
     }
 
     /** معنى كلمة من القاموس (إنجليزي) ← عربي */

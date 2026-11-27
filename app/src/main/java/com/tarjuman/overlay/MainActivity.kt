@@ -70,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        Fonts.applyTo(findViewById(android.R.id.content))
 
         tvReady = findViewById(R.id.tvReady)
         tvService = findViewById(R.id.tvService)

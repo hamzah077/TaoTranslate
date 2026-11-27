@@ -29,6 +29,26 @@ jobs:
             && ls -la app/src/main/assets/ \
             || { echo "::warning::تعذّر تنزيل القاموس – سيُحمّل من داخل التطبيق"; rm -f app/src/main/assets/cedict.txt.gz; }
 
+      - name: دمج خط IBM Plex Sans Arabic
+        run: |
+          mkdir -p app/src/main/assets/fonts
+          for w in Regular Medium Bold; do
+            f="IBMPlexSansArabic-$w.ttf"
+            for u in \
+              "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansarabic/$f" \
+              "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/ibmplexsansarabic/$f" \
+              "https://raw.githubusercontent.com/IBM/plex/master/IBM-Plex-Sans-Arabic/fonts/complete/ttf/$f" \
+              "https://raw.githubusercontent.com/IBM/plex/master/packages/plex-sans-arabic/fonts/complete/ttf/$f"; do
+              if curl -fsL --retry 2 --max-time 60 -o "app/src/main/assets/fonts/$f" "$u" \
+                 && [ "$(stat -c%s "app/src/main/assets/fonts/$f")" -gt 30000 ]; then
+                echo "OK $f <- $u"; break
+              fi
+              rm -f "app/src/main/assets/fonts/$f"
+            done
+            [ -f "app/src/main/assets/fonts/$f" ] || echo "::warning::لم يتم تنزيل $f"
+          done
+          ls -la app/src/main/assets/fonts/
+
       - name: Build APK
         run: |
           chmod +x gradlew

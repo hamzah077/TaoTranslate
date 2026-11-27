@@ -11,7 +11,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * الصيني والإنجليزي من CC-CEDICT، والعربي يُدمج بترجمة المعنى الإنجليزي على الجهاز.
  */
 class DictionaryDb private constructor(ctx: Context) :
-    SQLiteOpenHelper(ctx.applicationContext, "dict.db", null, 1) {
+    SQLiteOpenHelper(ctx.applicationContext, "dict.db", null, 2) {
 
     data class Entry(
         val id: Long,
@@ -30,12 +30,53 @@ class DictionaryDb private constructor(ctx: Context) :
         db.execSQL("CREATE INDEX idx_simp ON entries(simp)")
         db.execSQL("CREATE INDEX idx_trad ON entries(trad)")
         db.execSQL("CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT)")
+        createCache(db)
+    }
+
+    /** ذاكرة الترجمات: الصفحات اللي شفتها قبل تترجم فوراً */
+    private fun createCache(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS tcache(k TEXT PRIMARY KEY, en TEXT NOT NULL, ar TEXT NOT NULL)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS entries")
-        db.execSQL("DROP TABLE IF EXISTS meta")
-        onCreate(db)
+        if (oldVersion < 2) createCache(db) // نحافظ على القاموس
+    }
+
+    fun cachedTranslations(keys: List<String>): Map<String, Pair<String, String>> {
+        if (keys.isEmpty()) return emptyMap()
+        val out = HashMap<String, Pair<String, String>>()
+        for (part in keys.chunked(400)) {
+            val q = part.joinToString(",") { "?" }
+            readableDatabase.rawQuery("SELECT k, en, ar FROM tcache WHERE k IN ($q)", part.toTypedArray())
+                .use { c -> while (c.moveToNext()) out[c.getString(0)] = c.getString(1) to c.getString(2) }
+        }
+        return out
+    }
+
+    fun saveTranslations(rows: List<Triple<String, String, String>>) {
+        if (rows.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val st = db.compileStatement("INSERT OR REPLACE INTO tcache(k, en, ar) VALUES(?,?,?)")
+            for ((k, en, ar) in rows) {
+                st.clearBindings(); st.bindString(1, k); st.bindString(2, en); st.bindString(3, ar)
+                st.executeInsert()
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** نحد حجم الذاكرة: نحذف الأقدم لو زادت عن 40 ألف */
+    fun pruneCache() {
+        val n = DatabaseUtils.queryNumEntries(readableDatabase, "tcache")
+        if (n > 40_000) {
+            writableDatabase.execSQL(
+                "DELETE FROM tcache WHERE rowid IN (SELECT rowid FROM tcache ORDER BY rowid LIMIT ${n - 30_000})"
+            )
+        }
     }
 
     fun entryCount(): Long = DatabaseUtils.queryNumEntries(readableDatabase, "entries")

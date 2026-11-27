@@ -1,9 +1,11 @@
 package com.tarjuman.overlay.overlay
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.text.Layout
 import android.text.SpannableStringBuilder
@@ -14,6 +16,7 @@ import android.text.TextPaint
 import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.View
+import com.tarjuman.overlay.Fonts
 import com.tarjuman.overlay.capture.TextBlock
 import com.tarjuman.overlay.translate.TranslationEngine
 
@@ -24,13 +27,24 @@ import com.tarjuman.overlay.translate.TranslationEngine
  */
 class InPlaceOverlayView(ctx: Context) : View(ctx) {
 
-    private class Item(val box: RectF, val layout: StaticLayout, val bg: Int, val styled: Boolean, val textTop: Float)
+    private class Item(
+        val box: RectF,
+        val layout: StaticLayout,
+        val bg: Int,
+        val styled: Boolean,
+        val textTop: Float,
+        val blur: Bitmap?,
+        val blurDst: RectF?,
+        val tint: Int
+    )
 
     private val dm = resources.displayMetrics
     private fun dp(v: Float) = v * dm.density
     private fun sp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, dm)
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val clip = Path()
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = dp(1.5f)
@@ -44,11 +58,21 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
     private var showArabic = true
 
     fun setItems(newData: List<Pair<TextBlock, TranslationEngine.Result>>, english: Boolean, arabic: Boolean) {
+        val wasEmpty = items.isEmpty()
         data = newData
         showEnglish = english
         showArabic = arabic
         rebuild()
         invalidate()
+        // ظهور ناعم بعد التمرير بدل القفزة
+        if (wasEmpty && items.isNotEmpty()) {
+            animate().cancel()
+            alpha = 0f
+            animate().alpha(1f).setDuration(160).start()
+        } else if (items.isEmpty()) {
+            animate().cancel()
+            alpha = 1f
+        }
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -83,9 +107,9 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
         val innerW = (w - 2 * pad).toInt().coerceAtLeast(8)
         val innerH = (h - 2 * pad).coerceAtLeast(sp(9f))
 
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = if (styled) b.fg else Color.WHITE
-            isFakeBoldText = styled && h > dp(18f) && b.text.length <= 12
+            typeface = if (styled && h > dp(18f) && b.text.length <= 12) Fonts.bold(context) else Fonts.medium(context)
         }
 
         // أكبر خط يدخل في مساحة النص الأصلي (بحث ثنائي بين 8sp وارتفاع السطر الأصلي)
@@ -108,10 +132,19 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
         val boxH = maxOf(h, layout.height + 2 * pad)
         val l = left.coerceIn(0f, (width - w).coerceAtLeast(0f))
         val t = top.coerceIn(0f, (height - boxH).coerceAtLeast(0f))
-        val box = RectF(l - dp(1f), t - dp(1f), l + w + dp(1f), t + boxH + dp(1f))
+        val box = RectF(l - dp(3f), t - dp(2f), l + w + dp(3f), t + boxH + dp(2f))
         val textTop = t + (boxH - layout.height) / 2f
         val bg = if (styled) b.bg else 0xEB101820.toInt()
-        return Item(box, layout, bg, styled, textTop)
+        // طبقة زجاجية فوق البلر: فاتحة على الخلفيات الفاتحة وغامقة على الغامقة، حتى يوضح الخط
+        val light = Color.red(bg) * 0.299 + Color.green(bg) * 0.587 + Color.blue(bg) * 0.114 > 140
+        val tint = if (light) 0x8CFFFFFF.toInt() else 0x73000000
+        val blurDst = b.blurRect?.let {
+            RectF(
+                (it.left - loc[0]).toFloat(), (it.top - loc[1]).toFloat(),
+                (it.right - loc[0]).toFloat(), (it.bottom - loc[1]).toFloat()
+            )
+        }
+        return Item(box, layout, bg, styled, textTop, b.blur?.takeIf { styled && !it.isRecycled }, blurDst, tint)
     }
 
     private fun makeLayout(text: CharSequence, paint: TextPaint, width: Int): StaticLayout =
@@ -125,13 +158,25 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         for (it in items) {
-            bgPaint.color = it.bg
-            val radius = if (it.styled) dp(3f) else dp(8f)
-            canvas.drawRoundRect(it.box, radius, radius, bgPaint)
+            val radius = if (it.styled) dp(6f) else dp(8f)
+            if (it.blur != null && it.blurDst != null) {
+                // خلفية بلر: الصورة المموّهة مقصوصة على شكل المربع
+                clip.reset()
+                clip.addRoundRect(it.box, radius, radius, Path.Direction.CW)
+                canvas.save()
+                canvas.clipPath(clip)
+                canvas.drawBitmap(it.blur, null, it.blurDst, blurPaint)
+                bgPaint.color = it.tint
+                canvas.drawRect(it.box, bgPaint)
+                canvas.restore()
+            } else {
+                bgPaint.color = it.bg
+                canvas.drawRoundRect(it.box, radius, radius, bgPaint)
+            }
             if (!it.styled) canvas.drawRoundRect(it.box, radius, radius, stroke)
             val pad = if (it.styled) dp(1f) else dp(5f)
             canvas.save()
-            canvas.translate(it.box.left + dp(1f) + pad, it.textTop)
+            canvas.translate(it.box.left + dp(3f) + pad, it.textTop)
             it.layout.draw(canvas)
             canvas.restore()
         }

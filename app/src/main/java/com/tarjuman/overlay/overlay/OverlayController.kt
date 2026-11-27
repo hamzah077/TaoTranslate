@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.tarjuman.overlay.Fonts
 import com.tarjuman.overlay.Prefs
 import com.tarjuman.overlay.capture.TextBlock
 import com.tarjuman.overlay.dict.WordInfo
@@ -187,6 +188,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
                 text = label
                 setTextColor(Color.WHITE)
                 textSize = 15f
+                typeface = Fonts.medium(svc)
                 setPadding(dp(14), dp(10), dp(14), dp(10))
                 background = rounded(0x22FFFFFF, 10)
                 setOnClickListener { hideMenu(); action() }
@@ -227,6 +229,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
 
     private fun chip(label: String, onClick: () -> Unit) = TextView(svc).apply {
         text = label
+        typeface = Fonts.medium(svc)
         setTextColor(Color.WHITE)
         textSize = 13f
         setPadding(dp(10), dp(6), dp(10), dp(6))
@@ -383,7 +386,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
             this.text = text
             setTextColor(color)
             textSize = size
-            if (bold) typeface = Typeface.DEFAULT_BOLD
+            typeface = if (bold) Fonts.bold(svc) else Fonts.regular(svc)
             textDirection = if (rtl) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
             gravity = if (rtl) Gravity.RIGHT else Gravity.LEFT
             setTextIsSelectable(false)

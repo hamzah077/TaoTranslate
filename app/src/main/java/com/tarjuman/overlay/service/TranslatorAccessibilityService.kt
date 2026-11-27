@@ -26,6 +26,8 @@ import com.tarjuman.overlay.overlay.OverlayController
 import com.tarjuman.overlay.translate.TranslationEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -62,6 +64,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
         engine = TranslationEngine(this)
         overlay = OverlayController(this)
         overlay.showBubble()
+        scope.launch(Dispatchers.IO) { runCatching { db.pruneCache() } }
         Toast.makeText(this, "TaoTranslate يعمل – اضغط الفقاعة 译 للترجمة", Toast.LENGTH_SHORT).show()
     }
 
@@ -77,13 +80,13 @@ class TranslatorAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 hideForMotion()
-                schedule(full = true, delayMs = 450)
+                schedule(full = true, delayMs = 300)
             }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 hideForMotion()
-                schedule(full = true, delayMs = 700)
+                schedule(full = true, delayMs = 450)
             }
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> schedule(full = false, delayMs = 700)
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> schedule(full = false, delayMs = 600)
         }
     }
 
@@ -190,7 +193,8 @@ class TranslatorAccessibilityService : AccessibilityService() {
         if (fromLive && scanJob?.isActive == true) return
         scanJob?.cancel()
         scanJob = scope.launch {
-            val wantAr = Prefs.wantArabic(this@TranslatorAccessibilityService)
+            val ctx = this@TranslatorAccessibilityService
+            val wantAr = Prefs.wantArabic(ctx)
             if (!engine.isReady(wantAr)) {
                 overlay.showMessage("وضع «بدون إنترنت» مفعّل لكن نماذج الترجمة غير محمّلة. افتح TaoTranslate وحمّلها أو ألغِ الوضع.")
                 return@launch
@@ -198,80 +202,102 @@ class TranslatorAccessibilityService : AccessibilityService() {
             overlay.setBusy(true)
             if (!fromLive) overlay.showLoading()
             try {
-                val blocks = collectBlocks()
+                val src = Prefs.source(ctx)
+                val inPlace = Prefs.inPlace(ctx)
+                val nodes = (if (src != Prefs.Source.OCR) NodeTextCollector.collect(ctx) else emptyList())
+                    .sortedWith(compareBy<TextBlock>({ it.bounds.top }, { it.bounds.left }))
+                    .take(80)
+                lastNodeSig = nodes.hashCode()
+
+                // في تاوباو وتطبيقات التسوق: نص التطبيق + الكتابة داخل صور المنتجات
+                val hybrid = src == Prefs.Source.AUTO &&
+                    Taobao.isShoppingApp(NodeTextCollector.activePackage(ctx))
+                val needOcr = src == Prefs.Source.OCR || hybrid ||
+                    (src == Prefs.Source.AUTO && nodes.sumOf { Cjk.hanCount(it.text) } < 2)
+
+                // لقطة الشاشة: للصور (OCR) وللبلر والألوان في وضع «فوق النص»
+                var shot: Bitmap? = null
+                if ((needOcr || inPlace) && Build.VERSION.SDK_INT >= 30) {
+                    overlay.setHiddenForCapture(true)
+                    try {
+                        delay(60)
+                        shot = ScreenCapture.take(ctx)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (src == Prefs.Source.OCR) {
+                            Toast.makeText(ctx, e.message ?: "تعذّر تصوير الشاشة", Toast.LENGTH_SHORT).show()
+                        }
+                    } finally {
+                        overlay.setHiddenForCapture(false)
+                    }
+                } else if (needOcr && src == Prefs.Source.OCR) {
+                    Toast.makeText(ctx, "قراءة الصور (OCR) تحتاج أندرويد 11 أو أحدث", Toast.LENGTH_SHORT).show()
+                }
+
+                // نبدأ ترجمة نص التطبيق فوراً، بالتوازي مع قراءة الصور
+                val nodeTr: Deferred<List<TranslationEngine.Result>> = async {
+                    if (nodes.isEmpty()) emptyList() else engine.translateAll(nodes.map { it.text }, wantAr)
+                }
+                var extra: List<TextBlock> = emptyList()
+                val bmp: Bitmap? = shot
+                try {
+                    if (bmp != null && inPlace) withContext(Dispatchers.Default) { ColorSampler.apply(nodes, bmp) }
+                    if (needOcr && bmp != null) {
+                        val ocr = try {
+                            OcrCapture.recognize(bmp)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                        extra = if (src == Prefs.Source.OCR || nodes.isEmpty()) ocr
+                        else NodeTextCollector.merge(nodes, ocr).drop(nodes.size)
+                        extra = extra.take((80 - nodes.size).coerceAtLeast(0))
+                        val more = extra
+                        if (inPlace && more.isNotEmpty()) {
+                            withContext(Dispatchers.Default) { ColorSampler.apply(more, bmp) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    nodeTr.cancel()
+                    throw e
+                } finally {
+                    bmp?.recycle()
+                }
+
+                val blocks = nodes + extra
                 val sig = blocks.hashCode()
                 if (fromLive && sig == lastSig) {
-                    // نفس النص: نعيد رسم الترجمة (ربما أخفيناها وقت التصوير)
-                    if (Prefs.inPlace(this@TranslatorAccessibilityService)) overlay.showResults(lastResults)
+                    nodeTr.cancel()
+                    // نفس النص: نعيد رسم الترجمة (ربما أخفيناها وقت التمرير)
+                    if (inPlace) overlay.showResults(lastResults)
                     return@launch
                 }
                 lastSig = sig
                 if (blocks.isEmpty()) {
+                    nodeTr.cancel()
                     lastResults = emptyList()
-                    if (fromLive || Prefs.inPlace(this@TranslatorAccessibilityService)) overlay.showResults(emptyList())
+                    if (fromLive || inPlace) overlay.showResults(emptyList())
                     else overlay.showMessage("لا يوجد نص صيني ظاهر على الشاشة")
                     return@launch
                 }
-                val results = engine.translateAll(blocks.map { it.text }, wantAr)
-                lastResults = blocks.zip(results)
+
+                val nodePairs = nodes.zip(nodeTr.await())
+                if (extra.isEmpty()) {
+                    lastResults = nodePairs
+                    overlay.showResults(nodePairs)
+                    return@launch
+                }
+                // نعرض ترجمة نص التطبيق أولاً، ثم نضيف ترجمة الصور
+                if (nodePairs.isNotEmpty()) overlay.showResults(nodePairs)
+                val extraRes = engine.translateAll(extra.map { it.text }, wantAr)
+                lastResults = nodePairs + extra.zip(extraRes)
                 overlay.showResults(lastResults)
             } finally {
                 overlay.setBusy(false)
             }
         }
-    }
-
-    private suspend fun collectBlocks(): List<TextBlock> {
-        val src = Prefs.source(this)
-        val inPlace = Prefs.inPlace(this)
-        var blocks: List<TextBlock> =
-            if (src != Prefs.Source.OCR) NodeTextCollector.collect(this) else emptyList()
-        lastNodeSig = blocks.hashCode()
-
-        // في تاوباو وتطبيقات التسوق: نقرأ نص التطبيق + الكتابة داخل صور المنتجات معاً
-        val hybrid = src == Prefs.Source.AUTO &&
-            Taobao.isShoppingApp(NodeTextCollector.activePackage(this))
-        val needOcr = src == Prefs.Source.OCR || hybrid ||
-            (src == Prefs.Source.AUTO && blocks.sumOf { Cjk.hanCount(it.text) } < 2)
-
-        // لقطة الشاشة نحتاجها للصور (OCR) ولمطابقة الألوان في وضع «فوق النص»
-        if ((needOcr || inPlace) && Build.VERSION.SDK_INT >= 30) {
-            var shot: Bitmap? = null
-            overlay.setHiddenForCapture(true)
-            try {
-                delay(120)
-                shot = ScreenCapture.take(this)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (src == Prefs.Source.OCR) {
-                    Toast.makeText(this, e.message ?: "تعذّر تصوير الشاشة", Toast.LENGTH_SHORT).show()
-                }
-            } finally {
-                if (inPlace) overlay.clearInPlace()
-                overlay.setHiddenForCapture(false)
-            }
-            if (shot != null) {
-                try {
-                    if (needOcr) {
-                        val ocr = OcrCapture.recognize(shot)
-                        blocks = if (src == Prefs.Source.OCR || blocks.isEmpty()) ocr
-                        else NodeTextCollector.merge(blocks, ocr)
-                    }
-                    if (inPlace) ColorSampler.apply(blocks, shot)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                } finally {
-                    shot.recycle()
-                }
-            }
-        } else if (needOcr && src == Prefs.Source.OCR) {
-            Toast.makeText(this, "قراءة الصور (OCR) تحتاج أندرويد 11 أو أحدث", Toast.LENGTH_SHORT).show()
-        }
-        return blocks
-            .sortedWith(compareBy<TextBlock>({ it.bounds.top }, { it.bounds.left }))
-            .take(80)
     }
 
     /** معاني كل كلمة بالثلاث لغات من القاموس المدمج */
