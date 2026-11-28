@@ -261,19 +261,19 @@
                         android:id="@+id/rbAuto"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="تلقائي – يترجم كل شيء على الشاشة في أي تطبيق (النص + الكتابة داخل الصور)" />
+                        android:text="✅ تلقائي (يُنصح به): يترجم كل شيء على الشاشة – النص والكتابة المرسومة وداخل الصور" />
 
                     <RadioButton
                         android:id="@+id/rbText"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="نص التطبيق فقط (أسرع)" />
+                        android:text="نص التطبيق فقط – ⚠ ما يترجم العناوين المرسومة ولا الكتابة داخل الصور" />
 
                     <RadioButton
                         android:id="@+id/rbOcr"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="تصوير الشاشة دائماً" />
+                        android:text="قراءة الشاشة كصورة فقط" />
                 </RadioGroup>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>

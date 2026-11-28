@@ -11,9 +11,14 @@ object Prefs {
 
     private fun sp(c: Context) = c.getSharedPreferences("tarjuman", Context.MODE_PRIVATE)
 
-    fun source(c: Context): Source =
-        runCatching { Source.valueOf(sp(c).getString("source", null) ?: "AUTO") }
-            .getOrDefault(Source.AUTO)
+    fun source(c: Context): Source {
+        // ترقية لمرة وحدة: نرجّع الجميع لـ«تلقائي» حتى تنترجم الكتابة المرسومة وداخل الصور
+        val p = sp(c)
+        if (!p.getBoolean("src_reset_v2", false)) {
+            p.edit().putString("source", "AUTO").putBoolean("src_reset_v2", true).apply()
+        }
+        return runCatching { Source.valueOf(p.getString("source", null) ?: "AUTO") }.getOrDefault(Source.AUTO)
+    }
 
     fun setSource(c: Context, s: Source) = sp(c).edit().putString("source", s.name).apply()
 

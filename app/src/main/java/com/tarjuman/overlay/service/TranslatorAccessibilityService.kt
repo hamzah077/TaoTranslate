@@ -529,7 +529,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
                             else -> "✗ ${ScreenCapture.lastError ?: "لم تُلتقط"}"
                         }
                     )
-                    append("\n• نصوص من الصورة (OCR): ${if (needOcr) ocrCount.toString() else "مطفأة"}")
+                    append("\n• نصوص من الصورة (OCR): ${if (needOcr) ocrCount.toString() else "مطفأة ⚠ غيّر «طريقة القراءة» إلى «تلقائي»"}")
                     if (ocrError != null) append(" ✗ $ocrError")
                     append("\n• أُضيف من الصورة: ${extra.size}")
                 }
