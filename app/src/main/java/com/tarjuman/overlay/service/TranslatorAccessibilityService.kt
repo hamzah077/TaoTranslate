@@ -13,6 +13,7 @@ import com.tarjuman.overlay.MainActivity
 import com.tarjuman.overlay.Prefs
 import com.tarjuman.overlay.capture.NodeTextCollector
 import com.tarjuman.overlay.capture.ColorSampler
+import com.tarjuman.overlay.capture.Fingerprint
 import com.tarjuman.overlay.capture.OcrCapture
 import com.tarjuman.overlay.capture.ScreenCapture
 import com.tarjuman.overlay.capture.TextBlock
@@ -187,15 +188,84 @@ class TranslatorAccessibilityService : AccessibilityService() {
             if (scrollShift != 0 || rebaseJob?.isActive == true) return@launch // التمرير جاري، نخليها لما يوقف
             val f = pendingFull
             pendingFull = false
-            if (!f && Prefs.source(this@TranslatorAccessibilityService) != Prefs.Source.OCR) {
-                // فحص سريع بدون تصوير: هل تغيّر النص فعلاً؟
-                val sig = NodeTextCollector.stableSignature(NodeTextCollector.collect(this@TranslatorAccessibilityService))
-                if (sig == lastNodeSig) return@launch
-            } else if (!f) {
-                return@launch
+            if (!f) {
+                // فحص سريع: هل تغيّر نص التطبيق؟ وإذا لا، هل تغيّرت الشاشة بصرياً؟ (نوافذ مرسومة كصور)
+                val textChanged = Prefs.source(this@TranslatorAccessibilityService) != Prefs.Source.OCR &&
+                    NodeTextCollector.stableSignature(NodeTextCollector.collect(this@TranslatorAccessibilityService)) != lastNodeSig
+                if (!textChanged) {
+                    visualRescanIfChanged()
+                    return@launch
+                }
             }
             scan(fromLive = true, full = f)
         }
+    }
+
+    // ───────────── اكتشاف التغيّر البصري ─────────────
+
+    private var lastFingerprint: IntArray? = null
+    private var settleJob: Job? = null
+
+    private fun avoidRects() = overlay.drawnRects() + listOfNotNull(overlay.bubbleRect())
+
+    /** لقطة سريعة بدون إخفاء أي شيء، ونقارنها بآخر بصمة */
+    private var lastVisualAt = 0L
+
+    private suspend fun visualRescanIfChanged() {
+        if (Build.VERSION.SDK_INT < 30 || !live) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastVisualAt < 1500) return
+        lastVisualAt = now
+        val bmp = try { ScreenCapture.take(this) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
+        val fp = try { withContext(Dispatchers.Default) { Fingerprint.of(bmp, avoidRects()) } } finally { bmp.recycle() }
+        val d = Fingerprint.diff(lastFingerprint, fp)
+        lastFingerprint = fp
+        when {
+            d < 0.04f -> return // تغيّر بسيط جداً (بانر متحرك) أو ما فيه مقارنة
+            d > 0.30f -> { // تغيّر كبير (نافذة جديدة / صفحة): نعيد كل شيء
+                hideForMotion()
+                delay(50)
+                scan(fromLive = true, full = true)
+            }
+            else -> scan(fromLive = true, full = false)
+        }
+    }
+
+    /** بعد ترجمة كاملة نتأكد مرة ثانية (النافذة يمكن كانت لسه تتحرك وقت القراءة) */
+    private fun scheduleSettle() {
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            delay(1200)
+            if (scanJob?.isActive == true || debounceJob?.isActive == true || rebaseJob?.isActive == true) return@launch
+            visualRescanIfChanged()
+        }
+    }
+
+    /** زر «ترجم الآن» من القائمة */
+    fun refreshNow() {
+        if (!live) {
+            toggleLive()
+            return
+        }
+        hideForMotion()
+        scope.launch {
+            delay(50)
+            scan(fromLive = false, full = true)
+        }
+    }
+
+    private var lastErrorToast = 0L
+
+    /** إذا فشلت الترجمة كلها (نت/Google) نوضح السبب بدل ما يطلع لا شيء */
+    private fun reportFailures(res: List<Pair<TextBlock, TranslationEngine.Result>>) {
+        if (res.isEmpty()) return
+        val failed = res.count { it.second.arabic.isBlank() && it.second.english.isBlank() }
+        if (failed * 2 < res.size) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastErrorToast < 10_000) return
+        lastErrorToast = now
+        val why = res.firstNotNullOfOrNull { it.second.error } ?: "سبب غير معروف"
+        Toast.makeText(this, "تعذّرت الترجمة: $why", Toast.LENGTH_LONG).show()
     }
 
     override fun onInterrupt() {}
@@ -347,6 +417,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 val hide = !inPlace
                 if ((needOcr || inPlace) && Build.VERSION.SDK_INT >= 30) {
                     if (hide) overlay.setHiddenForCapture(true)
+                    if (!hide && full && !fromLive) delay(40) // ننتظر إطار حتى تنمسح الترجمات القديمة
                     try {
                         if (hide) delay(60)
                         shot = ScreenCapture.take(ctx)
@@ -369,6 +440,10 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 }
                 var extra: List<TextBlock> = emptyList()
                 val bmp: Bitmap? = shot
+                if (bmp != null) {
+                    val av = avoid
+                    lastFingerprint = withContext(Dispatchers.Default) { Fingerprint.of(bmp, av) }
+                }
                 try {
                     if (inPlace) {
                         // نفس النص في نفس المكان ← نفس الشكل (ثبات)، المغطّى بترجمتنا ← لون جاره السابق، الجديد ← نقيس
@@ -439,9 +514,11 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 }
 
                 val nodePairs = nodes.zip(nodeTr.await())
+                if (full && inPlace) scheduleSettle()
                 if (extra.isEmpty()) {
                     lastResults = nodePairs
                     overlay.showResults(nodePairs)
+                    reportFailures(nodePairs)
                     return@launch
                 }
                 // نعرض ترجمة نص التطبيق أولاً، ثم نضيف ترجمة الصور
@@ -449,6 +526,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 val extraRes = engine.translateAll(extra.map { it.text }, wantAr)
                 lastResults = nodePairs + extra.zip(extraRes)
                 overlay.showResults(lastResults)
+                reportFailures(lastResults)
             } finally {
                 overlay.setBusy(false)
             }

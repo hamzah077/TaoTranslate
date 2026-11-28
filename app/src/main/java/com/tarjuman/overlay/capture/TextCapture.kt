@@ -316,3 +316,46 @@ object ColorSampler {
         return if (lum > 150) 0xFF202020.toInt() else Color.WHITE
     }
 }
+
+/**
+ * بصمة مصغّرة للشاشة (شبكة 24×48 من درجات الرمادي) لاكتشاف تغيّر الشاشة بصرياً
+ * – مثل فتح نافذة اختيار المقاس/اللون – حتى لو ما تغيّر نص التطبيق المقروء.
+ * الخلايا تحت ترجماتنا أو الفقاعة تُستثنى (‎-1).
+ */
+object Fingerprint {
+    private const val COLS = 24
+    private const val ROWS = 48
+
+    fun of(bmp: Bitmap, avoid: List<Rect>): IntArray {
+        val out = IntArray(COLS * ROWS)
+        val cw = bmp.width / COLS.toFloat()
+        val ch = bmp.height / ROWS.toFloat()
+        for (r in 0 until ROWS) for (c in 0 until COLS) {
+            val cx = (c * cw + cw / 2).toInt()
+            val cy = (r * ch + ch / 2).toInt()
+            if (avoid.any { it.contains(cx, cy) }) { out[r * COLS + c] = -1; continue }
+            var sum = 0
+            for ((dx, dy) in arrayOf(-0.25f to -0.25f, 0.25f to -0.25f, -0.25f to 0.25f, 0.25f to 0.25f, 0f to 0f)) {
+                val x = (cx + dx * cw).toInt().coerceIn(0, bmp.width - 1)
+                val y = (cy + dy * ch).toInt().coerceIn(0, bmp.height - 1)
+                val p = bmp.getPixel(x, y)
+                sum += (Color.red(p) * 30 + Color.green(p) * 59 + Color.blue(p) * 11) / 100
+            }
+            out[r * COLS + c] = sum / 5
+        }
+        return out
+    }
+
+    /** نسبة الخلايا المتغيرة (0..1) بين بصمتين، أو -1 إذا ما فيه مقارنة */
+    fun diff(a: IntArray?, b: IntArray?): Float {
+        if (a == null || b == null || a.size != b.size) return -1f
+        var valid = 0
+        var changed = 0
+        for (i in a.indices) {
+            if (a[i] < 0 || b[i] < 0) continue
+            valid++
+            if (kotlin.math.abs(a[i] - b[i]) > 18) changed++
+        }
+        return if (valid < 20) -1f else changed.toFloat() / valid
+    }
+}

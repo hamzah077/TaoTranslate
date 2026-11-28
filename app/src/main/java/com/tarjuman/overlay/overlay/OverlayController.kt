@@ -257,6 +257,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
         }
         item(if (live) "⏸ إيقاف الترجمة المباشرة" else "▶ تشغيل الترجمة المباشرة") { svc.toggleLive() }
         item(if (Prefs.inPlace(svc)) "📋 عرض كقائمة (مع معاني الكلمات)" else "🔤 عرض فوق النص (مثل قوقل)") { svc.toggleDisplayMode() }
+        item("⟳ ترجم الشاشة الآن") { svc.refreshNow() }
         item(if (inspect) "✋ إنهاء وضع اللمس" else "👆 لمس الترجمات (تفاصيل ونطق)") { svc.toggleInspect() }
         item("🌐 لغة الترجمة: ${Prefs.lang(svc).label}") { svc.cycleLang() }
         item("⚙ الإعدادات والقواميس") { svc.openApp() }

@@ -115,7 +115,17 @@ object Taobao {
         "全部" to ("All" to "الكل"),
         "有图" to ("With photos" to "مع صور"),
         "追评" to ("Follow-up review" to "تقييم لاحق"),
-        "默认" to ("Default" to "افتراضي")
+        "默认" to ("Default" to "افتراضي"),
+        "有货" to ("In stock" to "متوفر"),
+        "无货" to ("Out of stock" to "غير متوفر"),
+        "大图" to ("Large image" to "صورة كبيرة"),
+        "大小" to ("Size" to "الحجم"),
+        "近期热销" to ("Recent best seller" to "الأكثر مبيعاً مؤخراً"),
+        "极速退款" to ("Fast refund" to "استرداد سريع"),
+        "不支持7天无理由退货" to ("No 7-day no-reason returns" to "لا يدعم الإرجاع خلال 7 أيام بدون سبب"),
+        "加入购物车并购买" to ("Add to cart & buy" to "أضف للسلة واشترِ"),
+        "确认" to ("Confirm" to "تأكيد"),
+        "完成" to ("Done" to "تم")
     )
 
     private val PUNCT = Regex("""[\s:：>›»〉、。,，!！]+""")
@@ -124,6 +134,7 @@ object Taobao {
     private val SOLD = Regex("""^已售\s*([\d.,]+万?\+?)\s*(件)?$""")
     private val PAID = Regex("""^([\d.,]+万?\+?)\s*人付款$""")
     private val RECEIVED = Regex("""^([\d.,]+万?\+?)\s*人收货$""")
+    private val DELIVERY = Regex("""^预计\s*(\d{1,2})月(\d{1,2})日\s*(送达|发货)$""")
     private val REVIEWS = Regex("""^评价\s*[(（]?\s*([\d.,]+万?\+?)\s*[)）]?$""")
 
     /** ترجمة جاهزة إن وُجدت، وإلا null فيُترك النص لنموذج الترجمة */
@@ -156,6 +167,18 @@ object Taobao {
         RECEIVED.matchEntire(key)?.let { m ->
             val n = number(m.groupValues[1])
             return TranslationEngine.Result(text, "$n people received it", "$n شخص استلموه")
+        }
+        DELIVERY.matchEntire(key)?.let { m ->
+            val mon = m.groupValues[1].toInt()
+            val day = m.groupValues[2]
+            val ship = m.groupValues[3] == "发货"
+            val enM = listOf("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec").getOrElse(mon) { "$mon" }
+            val arM = listOf("", "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر").getOrElse(mon) { "$mon" }
+            return TranslationEngine.Result(
+                text,
+                (if (ship) "Ships by " else "Arrives by ") + "$enM $day",
+                (if (ship) "الشحن المتوقع " else "التوصيل المتوقع ") + "$day $arM"
+            )
         }
         REVIEWS.matchEntire(key)?.let { m ->
             val n = number(m.groupValues[1])
