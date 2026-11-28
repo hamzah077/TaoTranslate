@@ -309,30 +309,41 @@ object ColorSampler {
             b.bg = bg
             b.uniform = uniform
             b.fg = foreground(px, r, bg)
-            // البلر فقط فوق الصور؛ الخلفيات العادية نرسمها بنفس لونها كأنها جزء من التطبيق
-            if (!uniform) {
-                b.blurRect = blurRectFor(bmp, r)
-                b.blur = b.blurRect?.let { blurPatch(bmp, it) }
-            } else {
-                b.blurRect = null
-                b.blur = null
-            }
+            // خلفية بلر واقعية دائماً: نمسح الحروف الصينية من الخلفية أولاً ثم نموّه
+            b.blurRect = blurRectFor(bmp, r)
+            b.blur = b.blurRect?.let { blurPatch(bmp, it, bg, b.fg, r.height()) }
         }
     }
 
     /** نقص المنطقة (مع هامش) ونصغّرها جداً ثم نموّهها؛ رسمها مكبّرة يعطي بلر ناعم وسريع */
     private fun blurRectFor(bmp: Bitmap, box: Rect): Rect? {
-        val m = maxOf(4, box.height() / 3)
+        val m = maxOf(3, box.height() / 5)
         val r = Rect(box.left - m, box.top - m, box.right + m, box.bottom + m)
         return if (r.intersect(0, 0, bmp.width, bmp.height) && r.width() > 2 && r.height() > 2) r else null
     }
 
-    private fun blurPatch(bmp: Bitmap, r: Rect): Bitmap? = try {
-        val w = maxOf(2, r.width() / 12)
-        val h = maxOf(2, r.height() / 12)
-        val crop = Bitmap.createBitmap(bmp, r.left, r.top, r.width(), r.height())
-        val small = Bitmap.createScaledBitmap(crop, w, h, true)
-        if (small !== crop && crop !== bmp) crop.recycle()
+    /**
+     * 1) نقص المنطقة  2) نمسح بكسلات الحروف (الأقرب للون الخط) ونعوّضها بلون الخلفية
+     * 3) نصغّر ونموّه ← خلفية حقيقية ناعمة بدون آثار الكتابة الصينية
+     */
+    private fun blurPatch(bmp: Bitmap, r: Rect, bg: Int, fg: Int, textH: Int): Bitmap? = try {
+        val cw = r.width()
+        val ch = r.height()
+        val px = IntArray(cw * ch)
+        bmp.getPixels(px, 0, cw, r.left, r.top, cw, ch)
+        // تعويض الحروف بخليط من لون الخلفية الأقرب أفقياً (يحافظ على تدرّج الصورة)
+        for (y in 0 until ch) {
+            var lastBg = bg
+            val row = y * cw
+            for (x in 0 until cw) {
+                val c = px[row + x]
+                if (dist(c, fg) < dist(c, bg)) px[row + x] = lastBg else lastBg = c
+            }
+        }
+        val clean = Bitmap.createBitmap(px, cw, ch, Bitmap.Config.ARGB_8888)
+        val factor = maxOf(4, textH / 5)
+        val small = Bitmap.createScaledBitmap(clean, maxOf(2, cw / factor), maxOf(2, ch / factor), true)
+        if (small !== clean) clean.recycle()
         boxBlur(small)
     } catch (_: Exception) {
         null
