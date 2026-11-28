@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.SystemClock
 import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -37,7 +38,11 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
         val blurDst: RectF?,
         val tint: Int,
         val textLeftPad: Float
-    )
+    ) {
+        var index = 0
+        var key = ""
+        var appear = 0L
+    }
 
     private val dm = resources.displayMetrics
     private fun dp(v: Float) = v * dm.density
@@ -59,21 +64,22 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
     private var showArabic = true
 
     fun setItems(newData: List<Pair<TextBlock, TranslationEngine.Result>>, english: Boolean, arabic: Boolean) {
-        val wasEmpty = items.isEmpty()
         data = newData
         showEnglish = english
         showArabic = arabic
         rebuild()
         invalidate()
-        // ظهور ناعم بعد التمرير بدل القفزة
-        if (wasEmpty && items.isNotEmpty()) {
-            animate().cancel()
-            alpha = 0f
-            animate().alpha(1f).setDuration(160).start()
-        } else if (items.isEmpty()) {
-            animate().cancel()
-            alpha = 1f
-        }
+    }
+
+    /** إزاحة كل الترجمات مع تمرير الصفحة (تبقى ملتصقة بالنص بدل ما تختفي) */
+    fun setScrollOffset(dy: Float) {
+        if (translationY != dy) translationY = dy
+    }
+
+    /** أي ترجمة تحت الإصبع؟ (للمس والتفاصيل) */
+    fun itemAt(x: Float, y: Float): Pair<TextBlock, TranslationEngine.Result>? {
+        val it = items.lastOrNull { it.box.contains(x, y) } ?: return null
+        return data.getOrNull(it.index)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -84,7 +90,16 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
     private fun rebuild() {
         if (width == 0 || height == 0) return
         getLocationOnScreen(loc)
-        items = data.mapNotNull { (b, r) -> buildItem(b, r) }
+        // الترجمات الجديدة فقط تظهر بتلاشي ناعم، والموجودة تبقى ثابتة بدون أي وميض
+        val oldKeys = items.associate { it.key to it.appear }
+        val now = SystemClock.uptimeMillis()
+        items = data.mapIndexedNotNull { i, (b, r) ->
+            buildItem(b, r)?.also { item ->
+                item.index = i
+                item.key = (if (showArabic) r.arabic else r.english) + "@" + b.bounds.toShortString()
+                item.appear = oldKeys[item.key] ?: now
+            }
+        }
     }
 
     private fun buildItem(b: TextBlock, r: TranslationEngine.Result): Item? {
@@ -174,8 +189,8 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
     /** أماكن الترجمات المرسومة الآن (بإحداثيات الشاشة) */
     fun drawnRects(): List<android.graphics.Rect> = items.map {
         android.graphics.Rect(
-            (it.box.left + loc[0]).toInt(), (it.box.top + loc[1]).toInt(),
-            (it.box.right + loc[0]).toInt(), (it.box.bottom + loc[1]).toInt()
+            (it.box.left + loc[0]).toInt(), (it.box.top + loc[1] + translationY).toInt(),
+            (it.box.right + loc[0]).toInt(), (it.box.bottom + loc[1] + translationY).toInt()
         )
     }
 
@@ -189,31 +204,46 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val now = SystemClock.uptimeMillis()
+        var animating = false
         for (it in items) {
-            val radius = when {
-                !it.styled -> dp(8f)
-                it.blur != null -> dp(6f)
-                else -> dp(2f)
-            }
-            if (it.blur != null && it.blurDst != null) {
-                // خلفية بلر: الصورة المموّهة مقصوصة على شكل المربع
-                clip.reset()
-                clip.addRoundRect(it.box, radius, radius, Path.Direction.CW)
-                canvas.save()
-                canvas.clipPath(clip)
-                canvas.drawBitmap(it.blur, null, it.blurDst, blurPaint)
-                bgPaint.color = it.tint
-                canvas.drawRect(it.box, bgPaint)
-                canvas.restore()
-            } else {
-                bgPaint.color = it.bg
-                canvas.drawRoundRect(it.box, radius, radius, bgPaint)
-            }
-            if (!it.styled) canvas.drawRoundRect(it.box, radius, radius, stroke)
-            canvas.save()
-            canvas.translate(it.box.left + it.textLeftPad, it.textTop)
-            it.layout.draw(canvas)
-            canvas.restore()
+            val a = ((now - it.appear) / FADE_MS).coerceIn(0f, 1f)
+            if (a < 1f) animating = true
+            val layer = if (a < 1f) canvas.saveLayerAlpha(it.box, (a * 255).toInt()) else -1
+            drawItem(canvas, it)
+            if (layer >= 0) canvas.restoreToCount(layer)
         }
+        if (animating) postInvalidateOnAnimation()
+    }
+
+    private fun drawItem(canvas: Canvas, it: Item) {
+        val radius = when {
+            !it.styled -> dp(8f)
+            it.blur != null -> dp(6f)
+            else -> dp(2f)
+        }
+        if (it.blur != null && it.blurDst != null) {
+            // خلفية بلر: الصورة المموّهة مقصوصة على شكل المربع
+            clip.reset()
+            clip.addRoundRect(it.box, radius, radius, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(clip)
+            canvas.drawBitmap(it.blur, null, it.blurDst, blurPaint)
+            bgPaint.color = it.tint
+            canvas.drawRect(it.box, bgPaint)
+            canvas.restore()
+        } else {
+            bgPaint.color = it.bg
+            canvas.drawRoundRect(it.box, radius, radius, bgPaint)
+        }
+        if (!it.styled) canvas.drawRoundRect(it.box, radius, radius, stroke)
+        canvas.save()
+        canvas.translate(it.box.left + it.textLeftPad, it.textTop)
+        it.layout.draw(canvas)
+        canvas.restore()
+    }
+
+    companion object {
+        private const val FADE_MS = 170f
     }
 }

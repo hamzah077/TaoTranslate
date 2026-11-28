@@ -80,8 +80,11 @@ class TranslatorAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 if (isMajorScroll(event)) {
-                    hideForMotion()
-                    schedule(full = true, delayMs = 300)
+                    // الترجمة تمشي مع الصفحة؛ وإذا ما قدرنا نتتبعها نخفيها ونرجعها لما يوقف التمرير
+                    if (trackScroll()) scheduleRebase() else {
+                        hideForMotion()
+                        schedule(full = true, delayMs = 300)
+                    }
                 } else {
                     // شريط متحرك/بانر/تبويبات صغيرة: لا نخفي الترجمة
                     schedule(full = false, delayMs = 600)
@@ -103,7 +106,70 @@ class TranslatorAccessibilityService : AccessibilityService() {
         return r.height() >= resources.displayMetrics.heightPixels * 0.35f
     }
 
+    // ───────────── تتبّع التمرير: نزيح الترجمات مع النص بدل ما نخفيها ─────────────
+
+    private var scrollShift = 0
+    private var lastTrackAt = 0L
+    private var rebaseJob: Job? = null
+
+    /** نقيس كم تحرّك النص (بمطابقة نصوص فريدة قبل/بعد) ونزيح الترجمات بنفس المقدار */
+    private fun trackScroll(): Boolean {
+        if (!Prefs.inPlace(this) || lastResults.isEmpty()) return false
+        val now = SystemClock.uptimeMillis()
+        if (now - lastTrackAt < 33) return true
+        lastTrackAt = now
+        val base = lastResults.map { it.first }.filter { b -> lastExtra.none { it === b } }
+        val oldByText = base.groupBy { it.text }.filterValues { it.size == 1 }.mapValues { it.value[0] }
+        if (oldByText.isEmpty()) return false
+        val current = try { NodeTextCollector.collect(this) } catch (_: Exception) { return false }
+        val dys = ArrayList<Int>()
+        for ((text, list) in current.groupBy { it.text }) {
+            if (list.size != 1) continue
+            val old = oldByText[text] ?: continue
+            val nb = list[0].bounds
+            if (kotlin.math.abs(nb.left - old.bounds.left) > 4) continue
+            dys.add(nb.top - old.bounds.top)
+        }
+        if (dys.isEmpty()) return false
+        dys.sort()
+        scrollShift = dys[dys.size / 2]
+        overlay.setInPlaceOffset(scrollShift.toFloat())
+        return true
+    }
+
+    /** بعد ما يوقف التمرير: نثبّت الترجمات في أماكنها الجديدة ونترجم اللي ظهر جديد */
+    private fun scheduleRebase() {
+        rebaseJob?.cancel()
+        debounceJob?.cancel()
+        rebaseJob = scope.launch {
+            delay(260)
+            rebase()
+            scan(fromLive = true, full = false)
+        }
+    }
+
+    private fun rebase() {
+        val dy = scrollShift
+        if (dy == 0) return
+        scrollShift = 0
+        val h = resources.displayMetrics.heightPixels
+        fun move(b: TextBlock): TextBlock = TextBlock(b.text, android.graphics.Rect(b.bounds).apply { offset(0, dy) }).also { nb ->
+            nb.copyStyleFrom(b)
+            nb.blurRect = b.blurRect?.let { android.graphics.Rect(it).apply { offset(0, dy) } }
+        }
+        val visible = { b: TextBlock -> b.bounds.bottom > 0 && b.bounds.top < h }
+        val movedExtra = HashMap<TextBlock, TextBlock>()
+        lastExtra = lastExtra.map { b -> move(b).also { movedExtra[b] = it } }.filter(visible)
+        lastResults = lastResults.map { (b, r) -> (movedExtra[b] ?: move(b)) to r }.filter { visible(it.first) }
+        lastSig = 0
+        overlay.setInPlaceOffset(0f)
+        overlay.showResults(lastResults)
+    }
+
     private fun hideForMotion() {
+        rebaseJob?.cancel()
+        scrollShift = 0
+        overlay.setInPlaceOffset(0f)
         scanJob?.cancel()
         lastSig = 0
         if (Prefs.inPlace(this)) overlay.clearInPlace()
@@ -118,6 +184,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
         debounceJob?.cancel()
         debounceJob = scope.launch {
             delay(delayMs)
+            if (scrollShift != 0 || rebaseJob?.isActive == true) return@launch // التمرير جاري، نخليها لما يوقف
             val f = pendingFull
             pendingFull = false
             if (!f && Prefs.source(this@TranslatorAccessibilityService) != Prefs.Source.OCR) {
@@ -154,6 +221,8 @@ class TranslatorAccessibilityService : AccessibilityService() {
             scan()
         } else {
             debounceJob?.cancel()
+            rebaseJob?.cancel()
+            scrollShift = 0
             scanJob?.cancel()
             overlay.hideResults()
             overlay.setBusy(false)
@@ -176,6 +245,42 @@ class TranslatorAccessibilityService : AccessibilityService() {
             lastSig = 0
             scan()
         }
+    }
+
+    /** وضع اللمس: اضغط أي ترجمة لتفاصيلها ونطقها */
+    fun toggleInspect() {
+        if (overlay.isInspecting) {
+            overlay.setInspect(false)
+            return
+        }
+        if (!Prefs.inPlace(this)) Prefs.setInPlace(this, true)
+        overlay.setInspect(true)
+        if (!live) toggleLive() else if (lastResults.isNotEmpty()) overlay.showResults(lastResults)
+    }
+
+    private var tts: android.speech.tts.TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeak: Pair<String, java.util.Locale>? = null
+
+    fun speak(text: String, locale: java.util.Locale) {
+        if (text.isBlank()) return
+        val engine = tts
+        if (engine == null || !ttsReady) {
+            pendingSpeak = text to locale
+            if (engine == null) {
+                tts = android.speech.tts.TextToSpeech(this) { status ->
+                    ttsReady = status == android.speech.tts.TextToSpeech.SUCCESS
+                    pendingSpeak?.let { (t, l) -> pendingSpeak = null; if (ttsReady) speak(t, l) }
+                }
+            }
+            return
+        }
+        val res = engine.setLanguage(locale)
+        if (res == android.speech.tts.TextToSpeech.LANG_MISSING_DATA || res == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
+            Toast.makeText(this, "صوت هذي اللغة غير مثبت – ثبّته من إعدادات «تحويل النص إلى كلام»", Toast.LENGTH_LONG).show()
+            return
+        }
+        engine.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "tao")
     }
 
     fun hideAll() {
@@ -370,6 +475,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         scope.cancel()
+        tts?.shutdown()
         if (::overlay.isInitialized) overlay.removeAll()
         if (::engine.isInitialized) engine.close()
         super.onDestroy()

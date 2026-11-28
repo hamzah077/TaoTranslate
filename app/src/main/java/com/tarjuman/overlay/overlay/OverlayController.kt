@@ -1,5 +1,10 @@
 package com.tarjuman.overlay.overlay
 
+import android.animation.ArgbEvaluator
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -74,6 +79,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
             textSize = 22f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(COLOR_IDLE)
@@ -103,14 +109,44 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
         }
     }
 
+    private var bubbleColor = COLOR_IDLE
+    private var colorAnim: ValueAnimator? = null
+    private var pulse: ObjectAnimator? = null
+
+    /** تغيير لون الفقاعة بانتقال ناعم (أخضر ← برتقالي) */
     fun setLive(on: Boolean) {
         live = on
-        (bubble?.background as? GradientDrawable)?.setColor(if (on) COLOR_LIVE else COLOR_IDLE)
+        val bg = bubble?.background as? GradientDrawable
+        val to = if (on) COLOR_LIVE else COLOR_IDLE
+        colorAnim?.cancel()
+        colorAnim = ValueAnimator.ofObject(ArgbEvaluator(), bubbleColor, to).apply {
+            duration = 260
+            addUpdateListener { a -> (a.animatedValue as Int).also { c -> bubbleColor = c; bg?.setColor(c) } }
+            start()
+        }
         refreshChips()
     }
 
+    /** نبض خفيف للفقاعة أثناء الترجمة */
     fun setBusy(busy: Boolean) {
-        bubble?.text = if (busy) "…" else "译"
+        val b = bubble ?: return
+        if (busy) {
+            if (pulse?.isRunning == true) return
+            pulse = ObjectAnimator.ofFloat(b, View.ALPHA, 1f, 0.55f).apply {
+                duration = 420
+                repeatMode = ValueAnimator.REVERSE
+                repeatCount = ValueAnimator.INFINITE
+                start()
+            }
+        } else {
+            pulse?.cancel()
+            pulse = null
+            b.animate().alpha(1f).setDuration(120).start()
+        }
+    }
+
+    fun setInPlaceOffset(dy: Float) {
+        inPlace?.setScrollOffset(dy)
     }
 
     private inner class BubbleTouch : View.OnTouchListener {
@@ -130,6 +166,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    v.animate().scaleX(0.86f).scaleY(0.86f).setDuration(90).start()
                     downX = e.rawX; downY = e.rawY
                     startX = bubbleLp.x; startY = bubbleLp.y
                     moved = false; longFired = false
@@ -151,22 +188,44 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
                 }
                 MotionEvent.ACTION_UP -> {
                     main.removeCallbacks(longPress)
+                    release(v)
                     when {
                         moved -> snapToEdge(v)
-                        !longFired -> { hideMenu(); svc.onBubbleTap() }
+                        !longFired -> {
+                            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            hideMenu()
+                            svc.onBubbleTap()
+                        }
                     }
                 }
-                MotionEvent.ACTION_CANCEL -> main.removeCallbacks(longPress)
+                MotionEvent.ACTION_CANCEL -> {
+                    main.removeCallbacks(longPress)
+                    release(v)
+                }
             }
             return true
         }
     }
 
+    private fun release(v: View) {
+        v.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(OvershootInterpolator(3f)).start()
+    }
+
+    /** الفقاعة تنزلق للحافة بحركة ناعمة */
     private fun snapToEdge(v: View) {
         val w = v.width.takeIf { it > 0 } ?: dp(52)
-        bubbleLp.x = if (bubbleLp.x + w / 2 < dm.widthPixels / 2) dp(4) else dm.widthPixels - w - dp(4)
+        val fromX = bubbleLp.x
+        val toX = if (bubbleLp.x + w / 2 < dm.widthPixels / 2) dp(4) else dm.widthPixels - w - dp(4)
         bubbleLp.y = bubbleLp.y.coerceIn(0, (dm.heightPixels - w).coerceAtLeast(0))
-        wm.updateViewLayout(v, bubbleLp)
+        ValueAnimator.ofInt(fromX, toX).apply {
+            duration = 220
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { a ->
+                bubbleLp.x = a.animatedValue as Int
+                runCatching { wm.updateViewLayout(v, bubbleLp) }
+            }
+            start()
+        }
     }
 
     // ───────────────────────── قائمة الضغط المطوّل ─────────────────────────
@@ -198,6 +257,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
         }
         item(if (live) "⏸ إيقاف الترجمة المباشرة" else "▶ تشغيل الترجمة المباشرة") { svc.toggleLive() }
         item(if (Prefs.inPlace(svc)) "📋 عرض كقائمة (مع معاني الكلمات)" else "🔤 عرض فوق النص (مثل قوقل)") { svc.toggleDisplayMode() }
+        item(if (inspect) "✋ إنهاء وضع اللمس" else "👆 لمس الترجمات (تفاصيل ونطق)") { svc.toggleInspect() }
         item("🌐 لغة الترجمة: ${Prefs.lang(svc).label}") { svc.cycleLang() }
         item("⚙ الإعدادات والقواميس") { svc.openApp() }
         item("✕ إغلاق الفقاعة") { svc.disableSelfSafely() }
@@ -214,7 +274,11 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
         box.setOnTouchListener { _, e ->
             if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { hideMenu(); true } else false
         }
+        box.alpha = 0f
+        box.scaleX = 0.92f
+        box.scaleY = 0.92f
         wm.addView(box, mlp)
+        box.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150).setInterpolator(DecelerateInterpolator()).start()
         menu = box
         menuLp = mlp
     }
@@ -331,8 +395,147 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
         wm.addView(v, ilp)
         inPlace = v
         inPlaceLp = ilp
+        applyInspect()
         raiseBubble()
         return v
+    }
+
+    // ───────────────────────── وضع اللمس: اضغط أي ترجمة لتفاصيلها ─────────────────────────
+
+    private var inspect = false
+    private var hint: View? = null
+    private var card: View? = null
+
+    val isInspecting: Boolean get() = inspect
+
+    fun setInspect(on: Boolean) {
+        inspect = on
+        applyInspect()
+        if (on) showHint() else {
+            removeHint()
+            hideCard()
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun applyInspect() {
+        val v = inPlace ?: return
+        val p = inPlaceLp ?: return
+        val touchable = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        p.flags = if (inspect) p.flags and touchable.inv() else p.flags or touchable
+        runCatching { wm.updateViewLayout(v, p) }
+        v.setOnTouchListener(
+            if (!inspect) null else View.OnTouchListener { _, e ->
+                if (e.actionMasked == MotionEvent.ACTION_UP) {
+                    val hit = v.itemAt(e.x, e.y)
+                    if (hit != null) {
+                        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        showCard(hit.first, hit.second)
+                    } else {
+                        svc.toggleInspect() // ضغطة في مكان فاضي = خروج
+                    }
+                }
+                true
+            }
+        )
+    }
+
+    private fun showHint() {
+        removeHint()
+        val tv = TextView(svc).apply {
+            text = "👆 اضغط على أي ترجمة لتفاصيلها ونطقها • اضغط في مكان فاضي للخروج"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Fonts.medium(svc)
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = rounded(0xE6121826.toInt(), 20)
+        }
+        val hlp = lp(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(40)
+        }
+        tv.alpha = 0f
+        wm.addView(tv, hlp)
+        tv.animate().alpha(1f).setDuration(180).start()
+        hint = tv
+    }
+
+    private fun removeHint() {
+        hint?.let { runCatching { wm.removeView(it) } }
+        hint = null
+    }
+
+    /** بطاقة التفاصيل: الأصل الصيني + النطق + الترجمة + نطق صوتي + نسخ + معاني الكلمات */
+    @SuppressLint("ClickableViewAccessibility")
+    fun showCard(b: TextBlock, r: TranslationEngine.Result) {
+        hideCard()
+        val root = LinearLayout(svc).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xF7121826.toInt(), 20)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            elevation = dp(10).toFloat()
+        }
+        root.addView(label(r.source, Color.WHITE, 20f, rtl = false, bold = true))
+        val pinyin = label("…", 0xFFFFD54F.toInt(), 14f, rtl = false)
+        root.addView(pinyin)
+        if (r.arabic.isNotBlank()) root.addView(label(r.arabic, Color.WHITE, 18f, rtl = true, bold = true).apply {
+            setPadding(0, dp(8), 0, 0)
+        })
+        if (r.english.isNotBlank()) root.addView(label(r.english, 0xFFB2DFDB.toInt(), 14f, rtl = false).apply {
+            setPadding(0, dp(4), 0, 0)
+        })
+
+        val actions = LinearLayout(svc).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        actions.addView(chip("🔊 صيني") { svc.speak(r.source, java.util.Locale.CHINA) })
+        if (r.arabic.isNotBlank()) actions.addView(chip("🔊 عربي") { svc.speak(r.arabic, java.util.Locale("ar")) })
+        if (r.english.isNotBlank()) actions.addView(chip("🔊 EN") { svc.speak(r.english, java.util.Locale.US) })
+        actions.addView(chip("📋 نسخ") {
+            svc.copyToClipboard(listOf(r.source, r.arabic, r.english).filter { it.isNotBlank() }.joinToString("\n"))
+        })
+        actions.addView(chip("✕") { hideCard() })
+        root.addView(android.widget.HorizontalScrollView(svc).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(actions)
+        })
+
+        val words = LinearLayout(svc).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(words)
+        svc.loadBreakdown(r.source) { list, err ->
+            pinyin.text = list?.filter { it.pinyin.isNotBlank() }?.joinToString("  ") { it.pinyin }?.ifBlank { null } ?: ""
+            pinyin.visibility = if (pinyin.text.isNullOrBlank()) View.GONE else View.VISIBLE
+            fillBreakdown(words, list?.take(8), err)
+        }
+
+        val clp = lp(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        ).apply {
+            gravity = Gravity.BOTTOM
+            y = dp(10)
+            width = dm.widthPixels - dp(20)
+        }
+        root.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { hideCard(); false } else false
+        }
+        root.alpha = 0f
+        root.translationY = dp(60).toFloat()
+        wm.addView(root, clp)
+        root.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
+        card = root
+        raiseBubble()
+    }
+
+    fun hideCard() {
+        card?.let { runCatching { wm.removeView(it) } }
+        card = null
     }
 
     /** أماكن الترجمات المرسومة حالياً */
@@ -351,6 +554,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
     }
 
     private fun removeInPlace() {
+        if (inspect) setInspect(false)
         inPlace?.let { runCatching { wm.removeView(it) } }
         inPlace = null
         inPlaceLp = null
@@ -487,6 +691,8 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
 
     fun removeAll() {
         hideMenu()
+        hideCard()
+        removeHint()
         hideResults()
         bubble?.let { runCatching { wm.removeView(it) } }
         bubble = null
