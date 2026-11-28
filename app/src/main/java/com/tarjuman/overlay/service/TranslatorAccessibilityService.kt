@@ -267,7 +267,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
 
     fun showDiagnostics() {
         overlay.showInfo(
-            "🩺 تشخيص آخر ترجمة\n$diag\n\nأندرويد ${Build.VERSION.RELEASE} • المصدر: ${Prefs.source(this)} • " +
+            "🩺 تشخيص آخر ترجمة (الإصدار ${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()})\n$diag\n\nأندرويد ${Build.VERSION.RELEASE} • المصدر: ${Prefs.source(this)} • " +
                 "اللغة: ${Prefs.lang(this).label} • ${if (Prefs.offlineOnly(this)) "بدون إنترنت" else "أونلاين"}"
         )
     }

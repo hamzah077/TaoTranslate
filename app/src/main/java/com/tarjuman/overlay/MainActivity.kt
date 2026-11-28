@@ -71,6 +71,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         Fonts.applyTo(findViewById(android.R.id.content))
+        supportActionBar?.subtitle = "الإصدار ${appVersion()}"
 
         tvReady = findViewById(R.id.tvReady)
         tvService = findViewById(R.id.tvService)
@@ -166,6 +167,9 @@ class MainActivity : AppCompatActivity() {
         val me = ComponentName(this, TranslatorAccessibilityService::class.java)
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
     }
+
+    private fun appVersion(): String =
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
 
     private fun openTaobao() {
         if (!isServiceEnabled()) {
