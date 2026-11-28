@@ -231,6 +231,6 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
     }
 
     companion object {
-        private const val FADE_MS = 170f
+        private const val FADE_MS = 110f
     }
 }

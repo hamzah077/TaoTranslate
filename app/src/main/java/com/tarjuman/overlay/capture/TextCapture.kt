@@ -217,15 +217,28 @@ object OcrCapture {
         val jobs = (0 until PARTS).map { i ->
             val top = (i * strip - overlap).coerceAtLeast(0)
             val bottom = if (i == PARTS - 1) h else ((i + 1) * strip + overlap).coerceAtMost(h)
-            val sub = Bitmap.createBitmap(bitmap, 0, top, bitmap.width, bottom - top)
+            val crop = Bitmap.createBitmap(bitmap, 0, top, bitmap.width, bottom - top)
+            // للسرعة نقرأ بدقة 80% (الحروف تبقى واضحة) ونرجّع الأماكن لحجمها الأصلي
+            val scale = if (bitmap.width >= 1000) 0.8f else 1f
+            val sub = if (scale < 1f) {
+                Bitmap.createScaledBitmap(crop, (crop.width * scale).toInt(), (crop.height * scale).toInt(), true)
+                    .also { if (it !== crop && crop !== bitmap) crop.recycle() }
+            } else crop
+            val subH = sub.height
             async {
                 try {
                     recognizeWith(clients[i], sub).mapNotNull { b ->
                         // سطر مقصوص عند حافة الجزء: نتركه للجزء المجاور (اللي فيه كامل بفضل التداخل)
                         val cutTop = top > 0 && b.bounds.top <= 3
-                        val cutBottom = bottom < h && b.bounds.bottom >= (bottom - top) - 3
+                        val cutBottom = bottom < h && b.bounds.bottom >= subH - 3
                         if (cutTop || cutBottom) null
-                        else TextBlock(b.text, Rect(b.bounds).apply { offset(0, top) })
+                        else TextBlock(
+                            b.text,
+                            Rect(
+                                (b.bounds.left / scale).toInt(), (b.bounds.top / scale).toInt() + top,
+                                (b.bounds.right / scale).toInt(), (b.bounds.bottom / scale).toInt() + top
+                            )
+                        )
                     }
                 } finally {
                     if (sub !== bitmap) sub.recycle()

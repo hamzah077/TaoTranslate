@@ -83,11 +83,9 @@ class TranslatorAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 if (isMajorScroll(event)) {
-                    // الترجمة تمشي مع الصفحة؛ وإذا ما قدرنا نتتبعها نخفيها ونرجعها لما يوقف التمرير
-                    if (trackScroll()) scheduleRebase() else {
-                        hideForMotion()
-                        schedule(full = true, delayMs = 220)
-                    }
+                    // أول ما تسحب الصفحة تختفي الترجمة فوراً، وترجع أول ما توقف
+                    hideForMotion()
+                    schedule(full = true, delayMs = 150)
                 } else {
                     // شريط متحرك/بانر/تبويبات صغيرة: لا نخفي الترجمة
                     schedule(full = false, delayMs = 450)
@@ -106,12 +104,13 @@ class TranslatorAccessibilityService : AccessibilityService() {
         val src = e.source ?: return false
         val r = android.graphics.Rect()
         src.getBoundsInScreen(r)
-        return r.height() >= resources.displayMetrics.heightPixels * 0.35f
+        return r.height() >= resources.displayMetrics.heightPixels * 0.25f
     }
 
     // ───────────── تتبّع التمرير: نزيح الترجمات مع النص بدل ما نخفيها ─────────────
 
     private var scrollShift = 0
+    private var motionHidden = false
     private var lastTrackAt = 0L
     private var rebaseJob: Job? = null
 
@@ -170,6 +169,8 @@ class TranslatorAccessibilityService : AccessibilityService() {
     }
 
     private fun hideForMotion() {
+        if (motionHidden && scanJob?.isActive != true) return // مخفية أصلاً (أحداث التمرير تتكرر بسرعة)
+        motionHidden = true
         rebaseJob?.cancel()
         scrollShift = 0
         overlay.setInPlaceOffset(0f)
@@ -418,6 +419,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 return@launch
             }
             overlay.setBusy(true)
+            motionHidden = false
             if (!fromLive) overlay.showLoading()
             try {
                 val src = Prefs.source(ctx)
