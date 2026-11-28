@@ -424,10 +424,15 @@ class TranslatorAccessibilityService : AccessibilityService() {
             try {
                 val src = Prefs.source(ctx)
                 val inPlace = Prefs.inPlace(ctx)
-                val nodes = (if (src != Prefs.Source.OCR) NodeTextCollector.collect(ctx) else emptyList())
+                val rawNodes = (if (src != Prefs.Source.OCR) NodeTextCollector.collect(ctx) else emptyList())
                     .sortedWith(compareBy<TextBlock>({ it.bounds.top }, { it.bounds.left }))
                     .take(80)
-                lastNodeSig = NodeTextCollector.stableSignature(nodes)
+                // تحديث بسيط: نفس النص اللي ضبطنا مربعه قبل (على السطر الظاهر فعلاً) يبقى بنفس المربع
+                val prevBlocks = lastResults.map { it.first }
+                val nodes = if (full) rawNodes else rawNodes.map { b ->
+                    prevBlocks.firstOrNull { it.text == b.text && it.bounds != b.bounds && b.bounds.contains(it.bounds) } ?: b
+                }
+                lastNodeSig = NodeTextCollector.stableSignature(rawNodes)
 
                 // «تلقائي»: نترجم كل شيء على الشاشة في أي تطبيق = نص التطبيق + كل كتابة مرسومة أو داخل الصور
                 val needOcr = src != Prefs.Source.TEXT
@@ -470,6 +475,9 @@ class TranslatorAccessibilityService : AccessibilityService() {
                     shown.addAll(0, pairs)
                     overlay.showResults(shown.toList())
                 }
+                val matches = HashMap<Int, MutableList<TextBlock>>()
+                val extraPairs = ArrayList<Pair<TextBlock, TranslationEngine.Result>>()
+                var finalNodes: List<TextBlock> = nodes
 
                 val extra = ArrayList<TextBlock>()
                 var ocrCount = 0
@@ -503,11 +511,15 @@ class TranslatorAccessibilityService : AccessibilityService() {
                     if (needOcr && bmp != null && px != null) {
                         try {
                             ocrCount = OcrCapture.recognizeProgressive(bmp) { part ->
-                                // نتجاهل أي شيء تحت ترجماتنا أو تحت الفقاعة، وأي تكرار لنص التطبيق
+                                // نتجاهل أي شيء تحت ترجماتنا أو تحت الفقاعة.
+                                // السطر اللي نصّه موجود في نص التطبيق بنفس المكان = نفس الشيء (ما نترجمه مرتين)
                                 val clean = part.filter { o -> avoid.none { android.graphics.Rect.intersects(it, o.bounds) } }
-                                val merged = if (src == Prefs.Source.OCR || nodes.isEmpty()) clean
-                                else NodeTextCollector.merge(nodes, clean).drop(nodes.size)
-                                val add = merged.filter { a -> extra.none { android.graphics.Rect.intersects(it.bounds, a.bounds) } }
+                                val fresh = ArrayList<TextBlock>()
+                                for (o in clean) {
+                                    val i = if (src == Prefs.Source.OCR) -1 else matchNode(nodes, o)
+                                    if (i >= 0) matches.getOrPut(i) { ArrayList() }.add(o) else fresh.add(o)
+                                }
+                                val add = fresh.filter { a -> extra.none { android.graphics.Rect.intersects(it.bounds, a.bounds) } }
                                     .take((90 - nodes.size - extra.size).coerceAtLeast(0))
                                 if (add.isEmpty()) return@recognizeProgressive
                                 if (inPlace) withContext(Dispatchers.Default) { ColorSampler.apply(add, bmp, px) }
@@ -515,8 +527,25 @@ class TranslatorAccessibilityService : AccessibilityService() {
                                 if (progressive) jobs += launch {
                                     val r = engine.translateAll(add.map { it.text }, wantAr)
                                     shown.addAll(add.zip(r))
+                                    extraPairs.addAll(add.zip(r))
                                     overlay.showResults(shown.toList())
                                 }
+                            }
+                            // نص التطبيق اللي شفناه كامل على الشاشة: نحط ترجمته على السطر الظاهر نفسه
+                            // (مربع دقيق بحجم الكتابة) بدل مربع العنصر كله (فقاعة/بطاقة)
+                            val refined = HashMap<Int, TextBlock>()
+                            for ((i, list) in matches) {
+                                val n = nodes[i]
+                                val nHan = n.text.count { Cjk.isHan(it) }
+                                val got = list.sumOf { p -> p.text.count { Cjk.isHan(it) } }
+                                if (nHan == 0 || got * 10 < nHan * 7) continue
+                                val u = android.graphics.Rect(list[0].bounds)
+                                list.forEach { u.union(it.bounds) }
+                                if (u != n.bounds) refined[i] = TextBlock(n.text, u)
+                            }
+                            if (refined.isNotEmpty()) {
+                                if (inPlace) withContext(Dispatchers.Default) { ColorSampler.apply(refined.values.toList(), bmp, px) }
+                                finalNodes = nodes.mapIndexed { i, n -> refined[i] ?: n }
                             }
                         } catch (e: CancellationException) {
                             throw e
@@ -535,13 +564,13 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 if (!full && inPlace) {
                     val keep = lastExtra.filter { pe ->
                         extra.none { android.graphics.Rect.intersects(it.bounds, pe.bounds) } &&
-                            nodes.none { android.graphics.Rect.intersects(it.bounds, pe.bounds) }
+                            finalNodes.none { android.graphics.Rect.intersects(it.bounds, pe.bounds) }
                     }
                     extra.addAll(0, keep)
                 }
                 lastExtra = extra.toList()
 
-                val blocks = nodes + extra
+                val blocks = finalNodes + extra
                 diag = buildString {
                     append("• نص التطبيق المقروء: ${nodes.size}\n")
                     append("• لقطة الشاشة: ")
@@ -577,13 +606,13 @@ class TranslatorAccessibilityService : AccessibilityService() {
 
                 if (progressive) {
                     jobs.joinAll()
-                    lastResults = shown.toList()
+                    lastResults = finalNodes.zip(nodeTr.await()) + extraPairs
                     overlay.showResults(lastResults)
                     reportFailures(lastResults)
                     return@launch
                 }
 
-                val nodePairs = nodes.zip(nodeTr.await())
+                val nodePairs = finalNodes.zip(nodeTr.await())
                 if (extra.isEmpty()) {
                     lastResults = nodePairs
                     overlay.showResults(nodePairs)
@@ -598,6 +627,24 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 overlay.setBusy(false)
             }
         }
+    }
+
+    /**
+     * هل سطر الصورة هذا هو نفس نص عنصر من التطبيق؟ (أغلب حروفه موجودة في نص العنصر
+     * وأغلب مساحته داخل مربع العنصر) – بالمحتوى مش بحجم المربع
+     */
+    private fun matchNode(nodes: List<TextBlock>, o: TextBlock): Int {
+        val oHan = o.text.filter { Cjk.isHan(it) }
+        if (oHan.isEmpty()) return -1
+        val oArea = o.bounds.width().toLong() * o.bounds.height()
+        val inter = android.graphics.Rect()
+        for ((i, n) in nodes.withIndex()) {
+            if (!inter.setIntersect(n.bounds, o.bounds)) continue
+            if (inter.width().toLong() * inter.height() * 10 < oArea * 6) continue
+            val set = n.text.toSet()
+            if (oHan.count { it in set } * 10 >= oHan.length * 6) return i
+        }
+        return -1
     }
 
     /** معاني كل كلمة بالثلاث لغات من القاموس المدمج */

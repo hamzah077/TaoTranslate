@@ -132,7 +132,11 @@ class InPlaceOverlayView(ctx: Context) : View(ctx) {
         val n = b.text.count { !it.isWhitespace() }.coerceAtLeast(1)
         val estimated = minOf(h * 0.82f, kotlin.math.sqrt(w * h / n) * 0.98f)
         val maxSize = estimated.coerceIn(sp(6f), sp(20f))
-        val layout = fitText(text, paint, innerW, innerH, maxSize)
+        var layout = fitText(text, paint, innerW, innerH, maxSize)
+        // «العربية + English»: إذا الإنجليزي بيصغّر الخط، نكتفي بالعربي في مكانه (الاثنين في وضع اللمس)
+        if (text.length > primary.length && paint.textSize < sp(10.5f)) {
+            layout = fitText(primary, paint, innerW, innerH, maxSize)
+        }
 
         val m = dp(1.5f)
         val box = RectF(left - m, top - m * 0.5f, left + w + m, top + h + m * 0.5f)
