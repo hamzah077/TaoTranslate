@@ -217,17 +217,23 @@ class TranslatorAccessibilityService : AccessibilityService() {
         if (now - lastVisualAt < 1500) return
         lastVisualAt = now
         val bmp = try { ScreenCapture.take(this) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
-        val fp = try { withContext(Dispatchers.Default) { Fingerprint.of(bmp, avoidRects()) } } finally { bmp.recycle() }
+        val fp = try {
+            withContext(Dispatchers.Default) { Fingerprint.of(bmp, avoidRects()) }
+        } catch (e: Exception) {
+            bmp.recycle(); throw e
+        }
         val d = Fingerprint.diff(lastFingerprint, fp)
         lastFingerprint = fp
         when {
-            d < 0.04f -> return // تغيّر بسيط جداً (بانر متحرك) أو ما فيه مقارنة
-            d > 0.30f -> { // تغيّر كبير (نافذة جديدة / صفحة): نعيد كل شيء
+            d < 0.04f -> bmp.recycle() // تغيّر بسيط جداً (بانر متحرك) أو ما فيه مقارنة
+            d > 0.30f -> { // تغيّر كبير (نافذة جديدة / صفحة): نمسح ونقرأ كل شيء من لقطة نظيفة
+                bmp.recycle()
                 hideForMotion()
                 delay(50)
                 scan(fromLive = true, full = true)
             }
-            else -> scan(fromLive = true, full = false)
+            // تغيّر جزئي: نستخدم نفس اللقطة (أندرويد ما يسمح بلقطة ثانية فوراً)
+            else -> scan(fromLive = true, full = false, preShot = bmp)
         }
     }
 
@@ -256,10 +262,22 @@ class TranslatorAccessibilityService : AccessibilityService() {
 
     private var lastErrorToast = 0L
 
+    /** آخر حالة قراءة/ترجمة – تظهر من «🩺 تشخيص» في القائمة */
+    private var diag = "ما صارت أي ترجمة بعد. شغّل الترجمة بالضغط على 译."
+
+    fun showDiagnostics() {
+        overlay.showInfo(
+            "🩺 تشخيص آخر ترجمة\n$diag\n\nأندرويد ${Build.VERSION.RELEASE} • المصدر: ${Prefs.source(this)} • " +
+                "اللغة: ${Prefs.lang(this).label} • ${if (Prefs.offlineOnly(this)) "بدون إنترنت" else "أونلاين"}"
+        )
+    }
+
     /** إذا فشلت الترجمة كلها (نت/Google) نوضح السبب بدل ما يطلع لا شيء */
     private fun reportFailures(res: List<Pair<TextBlock, TranslationEngine.Result>>) {
         if (res.isEmpty()) return
         val failed = res.count { it.second.arabic.isBlank() && it.second.english.isBlank() }
+        diag += "\n• الترجمة: ${res.size - failed} نجحت، $failed فشلت" +
+            (res.firstNotNullOfOrNull { it.second.error }?.let { " ($it)" } ?: "")
         if (failed * 2 < res.size) return
         val now = SystemClock.uptimeMillis()
         if (now - lastErrorToast < 10_000) return
@@ -383,8 +401,11 @@ class TranslatorAccessibilityService : AccessibilityService() {
      * @param full true بعد التمرير أو صفحة جديدة (الترجمة مخفية أصلاً فنقرأ كل شيء من جديد)،
      * false لتغيّر بسيط: نحدّث بدون ما نخفي شيء، ونحتفظ بالألوان والترجمات الموجودة
      */
-    fun scan(fromLive: Boolean = false, full: Boolean = true) {
-        if (fromLive && scanJob?.isActive == true) return
+    fun scan(fromLive: Boolean = false, full: Boolean = true, preShot: Bitmap? = null) {
+        if (fromLive && scanJob?.isActive == true) {
+            preShot?.recycle()
+            return
+        }
         scanJob?.cancel()
         scanJob = scope.launch {
             val ctx = this@TranslatorAccessibilityService
@@ -403,19 +424,16 @@ class TranslatorAccessibilityService : AccessibilityService() {
                     .take(80)
                 lastNodeSig = NodeTextCollector.stableSignature(nodes)
 
-                // في تاوباو وتطبيقات التسوق: نص التطبيق + الكتابة داخل صور المنتجات
-                val hybrid = src == Prefs.Source.AUTO &&
-                    Taobao.isShoppingApp(NodeTextCollector.activePackage(ctx))
-                val needOcr = src == Prefs.Source.OCR || hybrid ||
-                    (src == Prefs.Source.AUTO && nodes.sumOf { Cjk.hanCount(it.text) } < 2)
+                // «تلقائي»: نترجم كل شيء على الشاشة في أي تطبيق = نص التطبيق + كل كتابة مرسومة أو داخل الصور
+                val needOcr = src != Prefs.Source.TEXT
 
                 // لقطة الشاشة: للصور (OCR) وللبلر والألوان في وضع «فوق النص»
-                var shot: Bitmap? = null
+                var shot: Bitmap? = preShot
                 // في وضع «فوق النص» ما نخفي شيء (بدون وميض): نتجاهل أماكن ترجماتنا والفقاعة في الصورة
                 val drawn = if (inPlace) overlay.drawnRects() else emptyList()
                 val avoid = drawn + listOfNotNull(overlay.bubbleRect())
                 val hide = !inPlace
-                if ((needOcr || inPlace) && Build.VERSION.SDK_INT >= 30) {
+                if (shot == null && (needOcr || inPlace) && Build.VERSION.SDK_INT >= 30) {
                     if (hide) overlay.setHiddenForCapture(true)
                     if (!hide && full && !fromLive) delay(40) // ننتظر إطار حتى تنمسح الترجمات القديمة
                     try {
@@ -439,6 +457,8 @@ class TranslatorAccessibilityService : AccessibilityService() {
                     if (nodes.isEmpty()) emptyList() else engine.translateAll(nodes.map { it.text }, wantAr)
                 }
                 var extra: List<TextBlock> = emptyList()
+                var ocrCount = 0
+                var ocrError: String? = null
                 val bmp: Bitmap? = shot
                 if (bmp != null) {
                     val av = avoid
@@ -467,9 +487,11 @@ class TranslatorAccessibilityService : AccessibilityService() {
                             OcrCapture.recognize(bmp)
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            ocrError = e.message ?: e.toString()
                             emptyList()
                         }
+                        ocrCount = ocr.size
                         // نتجاهل أي شيء تحت ترجماتنا أو تحت الفقاعة
                         val clean = ocr.filter { o -> avoid.none { android.graphics.Rect.intersects(it, o.bounds) } }
                         extra = if (src == Prefs.Source.OCR || nodes.isEmpty()) clean
@@ -497,6 +519,20 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 lastExtra = extra
 
                 val blocks = nodes + extra
+                diag = buildString {
+                    append("• نص التطبيق المقروء: ${nodes.size}\n")
+                    append("• لقطة الشاشة: ")
+                    append(
+                        when {
+                            Build.VERSION.SDK_INT < 30 -> "غير مدعومة (تحتاج أندرويد 11+)"
+                            bmp != null -> "✓"
+                            else -> "✗ ${ScreenCapture.lastError ?: "لم تُلتقط"}"
+                        }
+                    )
+                    append("\n• نصوص من الصورة (OCR): ${if (needOcr) ocrCount.toString() else "مطفأة"}")
+                    if (ocrError != null) append(" ✗ $ocrError")
+                    append("\n• أُضيف من الصورة: ${extra.size}")
+                }
                 val sig = blocks.hashCode()
                 if (fromLive && sig == lastSig) {
                     nodeTr.cancel()

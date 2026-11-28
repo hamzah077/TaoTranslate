@@ -58,6 +58,8 @@ object NodeTextCollector {
         if (!inter.setIntersect(o.bounds, n.bounds)) return false
         val oArea = o.bounds.width().toLong() * o.bounds.height()
         if (oArea <= 0L) return true
+        val nArea = n.bounds.width().toLong() * n.bounds.height()
+        if (nArea > oArea * 4) return false // حاوية كبيرة (بطاقة منتج) ما تعتبر نسخة من سطر العنوان
         if (inter.width().toLong() * inter.height() * 2 < oArea) return false
         val oChars = o.text.filter { Cjk.isHan(it) }.toSet()
         if (oChars.isEmpty()) return true
@@ -107,15 +109,9 @@ object NodeTextCollector {
         if (!node.isVisibleToUser) return
         val r = Rect()
         node.getBoundsInScreen(r)
-        var t = node.text?.toString()?.trim()
-        if (t.isNullOrEmpty()) {
-            // الوصف المخفي (contentDescription) نقبله فقط لعنصر صغير بدون أبناء وليس صورة،
-            // عشان ما نغطي صور المنتجات بكلمة «صورة المنتج»
-            val cd = node.contentDescription?.toString()?.trim()
-            val cls = node.className?.toString().orEmpty()
-            val isImage = cls.contains("Image", ignoreCase = true)
-            if (!cd.isNullOrEmpty() && node.childCount == 0 && !isImage && r.height() <= lim.maxDescHeight) t = cd
-        }
+        // النص الظاهر فقط. الأوصاف المخفية لقارئ الشاشة («زر التصفية»، «اسحب للتحديث»…) ما نترجمها؛
+        // والنص المرسوم كصورة (عناوين المنتجات في تاوباو) نقرأه من لقطة الشاشة
+        val t = node.text?.toString()?.trim()
         if (!t.isNullOrEmpty() && Cjk.containsHan(t) && !r.isEmpty &&
             r.width().toLong() * r.height() <= lim.maxArea * 2
         ) {
@@ -131,7 +127,35 @@ object NodeTextCollector {
 /** لقطة شاشة كاملة (أندرويد 11+) */
 @RequiresApi(30)
 object ScreenCapture {
+    /** أندرويد يسمح بلقطة تقريباً كل ثانية؛ نرتّب الطلبات ونعيد المحاولة مرة إذا رُفضت */
+    private const val MIN_GAP_MS = 1050L
+    @Volatile private var lastAt = 0L
+    @Volatile var lastError: String? = null
+
     suspend fun take(service: AccessibilityService): Bitmap {
+        val wait = lastAt + MIN_GAP_MS - android.os.SystemClock.uptimeMillis()
+        if (wait > 0) kotlinx.coroutines.delay(wait)
+        return try {
+            takeOnce(service).also { lastError = null }
+        } catch (e: ScreenshotError) {
+            if (e.code != AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                lastError = e.message
+                throw e
+            }
+            kotlinx.coroutines.delay(MIN_GAP_MS)
+            try {
+                takeOnce(service).also { lastError = null }
+            } catch (e2: Exception) {
+                lastError = e2.message
+                throw e2
+            }
+        }
+    }
+
+    class ScreenshotError(val code: Int) : IllegalStateException("تصوير الشاشة رُفض (رمز $code)")
+
+    private suspend fun takeOnce(service: AccessibilityService): Bitmap {
+        lastAt = android.os.SystemClock.uptimeMillis()
         val shot = suspendCancellableCoroutine<AccessibilityService.ScreenshotResult> { cont ->
             service.takeScreenshot(
                 Display.DEFAULT_DISPLAY,
@@ -142,7 +166,7 @@ object ScreenCapture {
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        cont.resumeWithException(IllegalStateException("تصوير الشاشة فشل (رمز $errorCode)"))
+                        cont.resumeWithException(ScreenshotError(errorCode))
                     }
                 }
             )
@@ -167,11 +191,35 @@ object OcrCapture {
 
     suspend fun recognize(bitmap: Bitmap): List<TextBlock> {
         val result = recognizer.process(InputImage.fromBitmap(bitmap, 0)).await()
-        return result.textBlocks.mapNotNull { b ->
-            val box = b.boundingBox ?: return@mapNotNull null
-            val text = joinLines(b.lines.map { it.text })
-            if (Cjk.containsHan(text)) TextBlock(text, box) else null
+        val out = ArrayList<TextBlock>()
+        for (b in result.textBlocks) {
+            // نقسم الكتلة لمجموعات أسطر بنفس حجم الخط ونفس البداية:
+            // عنوان المنتج (سطرين) يبقى جملة وحدة، والسعر و«شاهده 20 ألف» كل واحد في مكانه
+            var group = ArrayList<com.google.mlkit.vision.text.Text.Line>()
+            fun flush() {
+                if (group.isEmpty()) return
+                val rect = Rect(group[0].boundingBox ?: return)
+                group.drop(1).forEach { l -> l.boundingBox?.let { rect.union(it) } }
+                val text = joinLines(group.map { it.text })
+                if (Cjk.containsHan(text)) out.add(TextBlock(text, rect))
+                group = ArrayList()
+            }
+            for (line in b.lines) {
+                val lb = line.boundingBox ?: continue
+                val last = group.lastOrNull()?.boundingBox
+                if (last != null) {
+                    val h0 = last.height().toFloat()
+                    val h1 = lb.height().toFloat()
+                    val sameSize = kotlin.math.abs(h1 - h0) <= maxOf(h0, h1) * 0.22f
+                    val aligned = kotlin.math.abs(lb.left - last.left) <= h0 * 1.2f
+                    val close = lb.top - last.bottom <= h0 * 0.8f
+                    if (!(sameSize && aligned && close)) flush()
+                }
+                group.add(line)
+            }
+            flush()
         }
+        return out
     }
 
     /** الصيني بدون مسافات بين الأسطر، وغيره بمسافة */

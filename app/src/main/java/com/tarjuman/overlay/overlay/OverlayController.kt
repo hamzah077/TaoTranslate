@@ -260,6 +260,7 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
         item("⟳ ترجم الشاشة الآن") { svc.refreshNow() }
         item(if (inspect) "✋ إنهاء وضع اللمس" else "👆 لمس الترجمات (تفاصيل ونطق)") { svc.toggleInspect() }
         item("🌐 لغة الترجمة: ${Prefs.lang(svc).label}") { svc.cycleLang() }
+        item("🩺 تشخيص") { svc.showDiagnostics() }
         item("⚙ الإعدادات والقواميس") { svc.openApp() }
         item("✕ إغلاق الفقاعة") { svc.disableSelfSafely() }
 
@@ -534,6 +535,36 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
         raiseBubble()
     }
 
+    private var info: View? = null
+
+    /** بطاقة معلومات (التشخيص): اضغط عليها تختفي، أو تختفي لحالها بعد 15 ثانية */
+    fun showInfo(text: String) {
+        info?.let { runCatching { wm.removeView(it) } }
+        val tv = TextView(svc).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            typeface = Fonts.regular(svc)
+            textDirection = View.TEXT_DIRECTION_RTL
+            setLineSpacing(0f, 1.15f)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(0xF7121826.toInt(), 18)
+            setOnClickListener { v -> runCatching { wm.removeView(v) }; if (info === v) info = null }
+        }
+        val ilp = lp(
+            dm.widthPixels - dp(24), ViewGroup.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(60)
+        }
+        tv.alpha = 0f
+        wm.addView(tv, ilp)
+        tv.animate().alpha(1f).setDuration(160).start()
+        info = tv
+        main.postDelayed({ if (info === tv) { runCatching { wm.removeView(tv) }; info = null } }, 15_000)
+    }
+
     fun hideCard() {
         card?.let { runCatching { wm.removeView(it) } }
         card = null
@@ -691,6 +722,8 @@ class OverlayController(private val svc: TranslatorAccessibilityService) {
     }
 
     fun removeAll() {
+        info?.let { runCatching { wm.removeView(it) } }
+        info = null
         hideMenu()
         hideCard()
         removeHint()

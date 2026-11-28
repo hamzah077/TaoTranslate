@@ -261,7 +261,7 @@
                         android:id="@+id/rbAuto"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="تلقائي – الأفضل لتاوباو (النص + الصور)" />
+                        android:text="تلقائي – يترجم كل شيء على الشاشة في أي تطبيق (النص + الكتابة داخل الصور)" />
 
                     <RadioButton
                         android:id="@+id/rbText"
