@@ -12,6 +12,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.tarjuman.overlay.dict.Cjk
+import kotlinx.coroutines.async
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlin.coroutines.resume
@@ -182,15 +183,72 @@ object ScreenCapture {
     }
 }
 
-/** قراءة الصيني من صورة الشاشة (OCR) */
+/** نسخة سريعة من بكسلات الشاشة (قراءة مصفوفة بدل استدعاء getPixel لكل نقطة) */
+class Pixels(val width: Int, val height: Int, private val data: IntArray) {
+    fun get(x: Int, y: Int): Int = data[y * width + x]
+
+    companion object {
+        fun of(b: Bitmap): Pixels {
+            val arr = IntArray(b.width * b.height)
+            b.getPixels(arr, 0, b.width, 0, 0, b.width, b.height)
+            return Pixels(b.width, b.height, arr)
+        }
+    }
+}
+
+/** قراءة الصيني من صورة الشاشة (OCR) – ثلاث أجزاء بالتوازي، وكل جزء يُرسل نتيجته أول ما يخلص */
 object OcrCapture {
 
-    private val recognizer by lazy {
-        TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+    private const val PARTS = 3
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(PARTS)
+    private val clients by lazy {
+        List(PARTS) {
+            TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().setExecutor(pool).build())
+        }
     }
 
-    suspend fun recognize(bitmap: Bitmap): List<TextBlock> {
-        val result = recognizer.process(InputImage.fromBitmap(bitmap, 0)).await()
+    suspend fun recognizeProgressive(
+        bitmap: Bitmap,
+        onPart: suspend (List<TextBlock>) -> Unit
+    ): Int = kotlinx.coroutines.coroutineScope {
+        val h = bitmap.height
+        val overlap = maxOf(90, h / 22)
+        val strip = h / PARTS
+        val jobs = (0 until PARTS).map { i ->
+            val top = (i * strip - overlap).coerceAtLeast(0)
+            val bottom = if (i == PARTS - 1) h else ((i + 1) * strip + overlap).coerceAtMost(h)
+            val sub = Bitmap.createBitmap(bitmap, 0, top, bitmap.width, bottom - top)
+            async {
+                try {
+                    recognizeWith(clients[i], sub).mapNotNull { b ->
+                        // سطر مقصوص عند حافة الجزء: نتركه للجزء المجاور (اللي فيه كامل بفضل التداخل)
+                        val cutTop = top > 0 && b.bounds.top <= 3
+                        val cutBottom = bottom < h && b.bounds.bottom >= (bottom - top) - 3
+                        if (cutTop || cutBottom) null
+                        else TextBlock(b.text, Rect(b.bounds).apply { offset(0, top) })
+                    }
+                } finally {
+                    if (sub !== bitmap) sub.recycle()
+                }
+            }
+        }
+        val seen = ArrayList<TextBlock>()
+        // الجزء العلوي أولاً ثم اللي تحته – كل واحد يظهر أول ما يجهز
+        for (j in jobs) {
+            val fresh = j.await().filter { nb ->
+                seen.none { o -> o.text == nb.text && Rect.intersects(o.bounds, nb.bounds) }
+            }
+            seen.addAll(fresh)
+            if (fresh.isNotEmpty()) onPart(fresh)
+        }
+        seen.size
+    }
+
+    private suspend fun recognizeWith(
+        client: com.google.mlkit.vision.text.TextRecognizer,
+        bitmap: Bitmap
+    ): List<TextBlock> {
+        val result = client.process(InputImage.fromBitmap(bitmap, 0)).await()
         val out = ArrayList<TextBlock>()
         for (b in result.textBlocks) {
             // نقسم الكتلة لمجموعات أسطر بنفس حجم الخط ونفس البداية:
@@ -243,14 +301,14 @@ object OcrCapture {
  */
 object ColorSampler {
 
-    fun apply(blocks: List<TextBlock>, bmp: Bitmap) {
+    fun apply(blocks: List<TextBlock>, bmp: Bitmap, px: Pixels) {
         for (b in blocks) {
             val r = Rect(b.bounds)
             if (!r.intersect(0, 0, bmp.width, bmp.height) || r.width() < 3 || r.height() < 3) continue
-            val (bg, uniform) = background(bmp, r)
+            val (bg, uniform) = background(px, r)
             b.bg = bg
             b.uniform = uniform
-            b.fg = foreground(bmp, r, bg)
+            b.fg = foreground(px, r, bg)
             // البلر فقط فوق الصور؛ الخلفيات العادية نرسمها بنفس لونها كأنها جزء من التطبيق
             if (!uniform) {
                 b.blurRect = blurRectFor(bmp, r)
@@ -307,10 +365,10 @@ object ColorSampler {
     }
 
     /** @return (لون الخلفية، هل هي لون واحد تقريباً) */
-    private fun background(bmp: Bitmap, r: Rect): Pair<Int, Boolean> {
+    private fun background(bmp: Pixels, r: Rect): Pair<Int, Boolean> {
         val counts = HashMap<Int, IntArray>() // مفتاح مُكمّم ← [عدد، مجموع أحمر، أخضر، أزرق]
         fun add(x: Int, y: Int) {
-            val c = bmp.getPixel(x, y)
+            val c = bmp.get(x, y)
             val key = c and 0xF0F0F0
             val a = counts.getOrPut(key) { IntArray(4) }
             a[0]++; a[1] += Color.red(c); a[2] += Color.green(c); a[3] += Color.blue(c)
@@ -331,7 +389,7 @@ object ColorSampler {
         return Color.rgb(best[1] / best[0], best[2] / best[0], best[3] / best[0]) to uniform
     }
 
-    private fun foreground(bmp: Bitmap, r: Rect, bg: Int): Int {
+    private fun foreground(bmp: Pixels, r: Rect, bg: Int): Int {
         var n = 0
         var sr = 0; var sg = 0; var sb = 0
         val stepX = maxOf(1, r.width() / 48)
@@ -340,7 +398,7 @@ object ColorSampler {
         while (y < r.bottom - 1) {
             var x = r.left + 1
             while (x < r.right - 1) {
-                val c = bmp.getPixel(x, y)
+                val c = bmp.get(x, y)
                 if (dist(c, bg) > 110) {
                     n++; sr += Color.red(c); sg += Color.green(c); sb += Color.blue(c)
                 }
@@ -374,7 +432,7 @@ object Fingerprint {
     private const val COLS = 24
     private const val ROWS = 48
 
-    fun of(bmp: Bitmap, avoid: List<Rect>): IntArray {
+    fun of(bmp: Pixels, avoid: List<Rect>): IntArray {
         val out = IntArray(COLS * ROWS)
         val cw = bmp.width / COLS.toFloat()
         val ch = bmp.height / ROWS.toFloat()
@@ -386,7 +444,7 @@ object Fingerprint {
             for ((dx, dy) in arrayOf(-0.25f to -0.25f, 0.25f to -0.25f, -0.25f to 0.25f, 0.25f to 0.25f, 0f to 0f)) {
                 val x = (cx + dx * cw).toInt().coerceIn(0, bmp.width - 1)
                 val y = (cy + dy * ch).toInt().coerceIn(0, bmp.height - 1)
-                val p = bmp.getPixel(x, y)
+                val p = bmp.get(x, y)
                 sum += (Color.red(p) * 30 + Color.green(p) * 59 + Color.blue(p) * 11) / 100
             }
             out[r * COLS + c] = sum / 5

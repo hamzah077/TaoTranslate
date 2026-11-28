@@ -15,6 +15,7 @@ import com.tarjuman.overlay.capture.NodeTextCollector
 import com.tarjuman.overlay.capture.ColorSampler
 import com.tarjuman.overlay.capture.Fingerprint
 import com.tarjuman.overlay.capture.OcrCapture
+import com.tarjuman.overlay.capture.Pixels
 import com.tarjuman.overlay.capture.ScreenCapture
 import com.tarjuman.overlay.capture.TextBlock
 import com.tarjuman.overlay.dict.Cjk
@@ -34,6 +35,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -84,18 +86,18 @@ class TranslatorAccessibilityService : AccessibilityService() {
                     // الترجمة تمشي مع الصفحة؛ وإذا ما قدرنا نتتبعها نخفيها ونرجعها لما يوقف التمرير
                     if (trackScroll()) scheduleRebase() else {
                         hideForMotion()
-                        schedule(full = true, delayMs = 300)
+                        schedule(full = true, delayMs = 220)
                     }
                 } else {
                     // شريط متحرك/بانر/تبويبات صغيرة: لا نخفي الترجمة
-                    schedule(full = false, delayMs = 600)
+                    schedule(full = false, delayMs = 450)
                 }
             }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 hideForMotion()
-                schedule(full = true, delayMs = 450)
+                schedule(full = true, delayMs = 350)
             }
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> schedule(full = false, delayMs = 600)
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> schedule(full = false, delayMs = 450)
         }
     }
 
@@ -143,7 +145,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
         rebaseJob?.cancel()
         debounceJob?.cancel()
         rebaseJob = scope.launch {
-            delay(260)
+            delay(200)
             rebase()
             scan(fromLive = true, full = false)
         }
@@ -214,11 +216,12 @@ class TranslatorAccessibilityService : AccessibilityService() {
     private suspend fun visualRescanIfChanged() {
         if (Build.VERSION.SDK_INT < 30 || !live) return
         val now = SystemClock.uptimeMillis()
-        if (now - lastVisualAt < 1500) return
+        if (now - lastVisualAt < 1100) return
         lastVisualAt = now
         val bmp = try { ScreenCapture.take(this) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
         val fp = try {
-            withContext(Dispatchers.Default) { Fingerprint.of(bmp, avoidRects()) }
+            val av = avoidRects()
+            withContext(Dispatchers.Default) { Fingerprint.of(Pixels.of(bmp), av) }
         } catch (e: Exception) {
             bmp.recycle(); throw e
         }
@@ -241,7 +244,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
     private fun scheduleSettle() {
         settleJob?.cancel()
         settleJob = scope.launch {
-            delay(1200)
+            delay(900)
             if (scanJob?.isActive == true || debounceJob?.isActive == true || rebaseJob?.isActive == true) return@launch
             visualRescanIfChanged()
         }
@@ -456,15 +459,26 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 val nodeTr: Deferred<List<TranslationEngine.Result>> = async {
                     if (nodes.isEmpty()) emptyList() else engine.translateAll(nodes.map { it.text }, wantAr)
                 }
-                var extra: List<TextBlock> = emptyList()
+                // بعد التمرير/صفحة جديدة: نعرض كل جزء أول ما يجهز (نص التطبيق، ثم أجزاء الشاشة)
+                val progressive = full && inPlace
+                val shown = ArrayList<Pair<TextBlock, TranslationEngine.Result>>()
+                val jobs = ArrayList<Job>()
+                if (progressive) jobs += launch {
+                    val pairs = nodes.zip(nodeTr.await())
+                    shown.addAll(0, pairs)
+                    overlay.showResults(shown.toList())
+                }
+
+                val extra = ArrayList<TextBlock>()
                 var ocrCount = 0
                 var ocrError: String? = null
                 val bmp: Bitmap? = shot
-                if (bmp != null) {
-                    val av = avoid
-                    lastFingerprint = withContext(Dispatchers.Default) { Fingerprint.of(bmp, av) }
-                }
                 try {
+                    val px: Pixels? = if (bmp != null) withContext(Dispatchers.Default) { Pixels.of(bmp) } else null
+                    if (px != null) {
+                        val av = avoid
+                        lastFingerprint = withContext(Dispatchers.Default) { Fingerprint.of(px, av) }
+                    }
                     if (inPlace) {
                         // نفس النص في نفس المكان ← نفس الشكل (ثبات)، المغطّى بترجمتنا ← لون جاره السابق، الجديد ← نقيس
                         val prev = lastResults.map { it.first }
@@ -476,34 +490,41 @@ class TranslatorAccessibilityService : AccessibilityService() {
                                 same != null -> b.copyStyleFrom(same)
                                 covered -> prev.firstOrNull {
                                     android.graphics.Rect.intersects(it.bounds, b.bounds) && it.bg != android.graphics.Color.TRANSPARENT
-                                }?.let { b.copyStyleFrom(it) } ?: run { if (bmp != null) toSample.add(b) }
-                                bmp != null -> toSample.add(b)
+                                }?.let { b.copyStyleFrom(it) } ?: run { if (px != null) toSample.add(b) }
+                                px != null -> toSample.add(b)
                             }
                         }
-                        if (bmp != null && toSample.isNotEmpty()) withContext(Dispatchers.Default) { ColorSampler.apply(toSample, bmp) }
+                        if (bmp != null && px != null && toSample.isNotEmpty()) {
+                            withContext(Dispatchers.Default) { ColorSampler.apply(toSample, bmp, px) }
+                        }
                     }
-                    if (needOcr && bmp != null) {
-                        val ocr = try {
-                            OcrCapture.recognize(bmp)
+                    if (needOcr && bmp != null && px != null) {
+                        try {
+                            ocrCount = OcrCapture.recognizeProgressive(bmp) { part ->
+                                // نتجاهل أي شيء تحت ترجماتنا أو تحت الفقاعة، وأي تكرار لنص التطبيق
+                                val clean = part.filter { o -> avoid.none { android.graphics.Rect.intersects(it, o.bounds) } }
+                                val merged = if (src == Prefs.Source.OCR || nodes.isEmpty()) clean
+                                else NodeTextCollector.merge(nodes, clean).drop(nodes.size)
+                                val add = merged.filter { a -> extra.none { android.graphics.Rect.intersects(it.bounds, a.bounds) } }
+                                    .take((90 - nodes.size - extra.size).coerceAtLeast(0))
+                                if (add.isEmpty()) return@recognizeProgressive
+                                if (inPlace) withContext(Dispatchers.Default) { ColorSampler.apply(add, bmp, px) }
+                                extra.addAll(add)
+                                if (progressive) jobs += launch {
+                                    val r = engine.translateAll(add.map { it.text }, wantAr)
+                                    shown.addAll(add.zip(r))
+                                    overlay.showResults(shown.toList())
+                                }
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             ocrError = e.message ?: e.toString()
-                            emptyList()
-                        }
-                        ocrCount = ocr.size
-                        // نتجاهل أي شيء تحت ترجماتنا أو تحت الفقاعة
-                        val clean = ocr.filter { o -> avoid.none { android.graphics.Rect.intersects(it, o.bounds) } }
-                        extra = if (src == Prefs.Source.OCR || nodes.isEmpty()) clean
-                        else NodeTextCollector.merge(nodes, clean).drop(nodes.size)
-                        extra = extra.take((80 - nodes.size).coerceAtLeast(0))
-                        val more = extra
-                        if (inPlace && more.isNotEmpty()) {
-                            withContext(Dispatchers.Default) { ColorSampler.apply(more, bmp) }
                         }
                     }
                 } catch (e: Exception) {
                     nodeTr.cancel()
+                    jobs.forEach { it.cancel() }
                     throw e
                 } finally {
                     bmp?.recycle()
@@ -514,9 +535,9 @@ class TranslatorAccessibilityService : AccessibilityService() {
                         extra.none { android.graphics.Rect.intersects(it.bounds, pe.bounds) } &&
                             nodes.none { android.graphics.Rect.intersects(it.bounds, pe.bounds) }
                     }
-                    extra = keep + extra
+                    extra.addAll(0, keep)
                 }
-                lastExtra = extra
+                lastExtra = extra.toList()
 
                 val blocks = nodes + extra
                 diag = buildString {
@@ -536,6 +557,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 val sig = blocks.hashCode()
                 if (fromLive && sig == lastSig) {
                     nodeTr.cancel()
+                    jobs.forEach { it.cancel() }
                     // نفس النص: نعيد رسم الترجمة (ربما أخفيناها وقت التمرير)
                     if (inPlace) overlay.showResults(lastResults)
                     return@launch
@@ -543,22 +565,29 @@ class TranslatorAccessibilityService : AccessibilityService() {
                 lastSig = sig
                 if (blocks.isEmpty()) {
                     nodeTr.cancel()
+                    jobs.forEach { it.cancel() }
                     lastResults = emptyList()
                     if (fromLive || inPlace) overlay.showResults(emptyList())
                     else overlay.showMessage("لا يوجد نص صيني ظاهر على الشاشة")
                     return@launch
                 }
+                if (full && inPlace) scheduleSettle()
+
+                if (progressive) {
+                    jobs.joinAll()
+                    lastResults = shown.toList()
+                    overlay.showResults(lastResults)
+                    reportFailures(lastResults)
+                    return@launch
+                }
 
                 val nodePairs = nodes.zip(nodeTr.await())
-                if (full && inPlace) scheduleSettle()
                 if (extra.isEmpty()) {
                     lastResults = nodePairs
                     overlay.showResults(nodePairs)
                     reportFailures(nodePairs)
                     return@launch
                 }
-                // نعرض ترجمة نص التطبيق أولاً، ثم نضيف ترجمة الصور
-                if (nodePairs.isNotEmpty()) overlay.showResults(nodePairs)
                 val extraRes = engine.translateAll(extra.map { it.text }, wantAr)
                 lastResults = nodePairs + extra.zip(extraRes)
                 overlay.showResults(lastResults)
